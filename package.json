@@ -5,9 +5,18 @@
   "description": "Nicole: demanda de innovación (PoCs, implementaciones, demos), en Cloudflare Pages + D1",
   "scripts": {
     "dev": "wrangler pages dev",
-    "desplegar": "./scripts/desplegar.sh"
+    "desplegar": "./scripts/desplegar.sh",
+    "test": "./scripts/probar.sh",
+    "test:unit": "node --test tests/prioridad.test.mjs",
+    "lint": "eslint ."
   },
   "devDependencies": {
-    "wrangler": "4.148.0"
+    "wrangler": "4.169.0",
+    "eslint": "9.39.5",
+    "@eslint/js": "9.39.5",
+    "globals": "17.14.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

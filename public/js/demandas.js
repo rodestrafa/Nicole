@@ -1,8 +1,8 @@
 // Demandas: filtros, lista, Kanban, Gantt, capacidad, ficha y alta (también desde audio con IA).
-import { html, useState, useEffect, useMemo, useRef } from '/vendor/preact-htm.js';
+import { html, useState, useEffect, useRef } from '/vendor/preact-htm.js';
 import {
   api, toast, useAsync, ir, fecha, eur, dias, hoyISO, leeBase64, ESTADOS, estadoNombre, TIPOS, tipoNombre, PRIO_EN, ORDEN_PRIO,
-  BadgePrio, BadgeTipo, BadgeMadurez, ICONOS, rolNombre, sugierePrioridad,
+  BadgePrio, BadgeTipo, ICONOS, rolNombre, sugierePrioridad,
 } from './util.js';
 import { useDictado, vozSoportada } from './voz.js';
 
@@ -19,7 +19,7 @@ export function useFiltros(pagina, me) {
     try { return { ...FILTROS_VACIOS, ...JSON.parse(sessionStorage[clave] || '{}') }; } catch { return { ...FILTROS_VACIOS }; }
   });
   useEffect(() => { const v = vistas.find((x) => x.id === vistaDeHash()); if (v) setF({ ...FILTROS_VACIOS, ...v.filtros }); }, [location.hash]);
-  useEffect(() => { try { sessionStorage[clave] = JSON.stringify(f); } catch {} }, [f]);
+  useEffect(() => { try { sessionStorage[clave] = JSON.stringify(f); } catch { /* sin almacenamiento de sesión: no se recuerda */ } }, [f]);
   return [f, setF];
 }
 async function guardaVistas(me, vistas) {
@@ -106,7 +106,7 @@ function useDemandas(archivadas = false) {
   return useAsync(() => api(`demandas?archivadas=${archivadas ? 1 : 0}`), [archivadas]);
 }
 
-function Cabecera({ titulo, children, me, onNueva }) {
+function Cabecera({ titulo, children, onNueva }) {
   return html`<div class="row" style="margin-bottom:12px"><h1 style="margin:0">${titulo}</h1><span class="spacer"></span>${children}
     <button class="primary" onClick=${onNueva}>+ New request</button></div>`;
 }
@@ -244,7 +244,7 @@ export function Gantt({ me, cat, recargaCat }) {
   const [meses, setMeses] = useState(6);
   const [desde, setDesde] = useState(() => { const h = new Date(); return isoD(new Date(h.getFullYear(), h.getMonth() - 1, 1)); });
   const [nueva, setNueva] = useState(false);
-  useEffect(() => { try { sessionStorage.ganttModoNicole = modo; } catch {} }, [modo]);
+  useEffect(() => { try { sessionStorage.ganttModoNicole = modo; } catch { /* sin almacenamiento de sesión: no se recuerda */ } }, [modo]);
   if (error) return html`<div class="panel">Error: ${error.message}</div>`;
   const todas = (data || []).filter((d) => pasa(d, f) && (vista === 'todas' || d.estado !== 'done'));
   const e = Escala({ meses, desde });
@@ -697,7 +697,7 @@ function AsistenteIA({ onRelleno, abierto }) {
   const [grabando, setGrabando] = useState(null);
   const rec = useRef(null);
   useEffect(() => { api('ia/estado').then(setIa).catch(() => setIa({ texto: false, audio: false })); }, []);
-  useEffect(() => () => { try { rec.current?.stop(); } catch {} }, []);
+  useEffect(() => () => { try { rec.current?.stop(); } catch { /* la grabación ya estaba parada */ } }, []);
   const dict = useDictado((t) => setTexto((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${t}`));
   async function transcribe(blob) {
     if (blob.size > 25 * 1024 * 1024) return toast('Audio too long: keep it under 25 MB (about 25 minutes)', true);

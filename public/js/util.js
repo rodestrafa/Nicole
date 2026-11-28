@@ -60,19 +60,8 @@ export const madurezNombre = (m) => (MADUREZ.find((x) => x[0] === m) || [m, m ||
 export const PRIO_EN = { 'Crítica': 'Critical', Alta: 'High', Media: 'Medium', Baja: 'Low' };
 export const ORDEN_PRIO = { 'Crítica': 0, Alta: 1, Media: 2, Baja: 3 };
 
-// Prioridad sugerida por cliente: misma lógica que functions/api/_maestros.js (prioridadSugerida)
-export function sugierePrioridad(cliente, pais, reglas) {
-  const p = pais || cliente?.pais || '';
-  const has = (v, t) => !!t && String(v || '').toLowerCase().includes(String(t).toLowerCase());
-  for (const r of reglas || []) {
-    if (r.campo === 'fuera_espana' ? p && p !== 'España'
-      : r.campo === 'pais' ? has(p, r.texto)
-      : r.campo === 'cliente' ? has(cliente?.nombre, r.texto)
-      : r.campo === 'family' ? has(cliente?.client_family, r.texto)
-      : r.campo === 'sector' ? has(cliente?.sector, r.texto) : false) return r.prioridad;
-  }
-  return cliente || p ? 'Media' : null;
-}
+// Prioridad sugerida por cliente: la misma implementación que usa la API
+export { prioridadSugerida as sugierePrioridad } from './prioridad.js';
 
 export function BadgePrio({ p }) {
   if (!p) return '';

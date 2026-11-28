@@ -1,12 +1,16 @@
 // Nicole: listas (maestros), usuarios, ajustes, historial y ayuda.
 import { html, useState } from '/vendor/preact-htm.js';
-import { api, toast, useAsync, fecha, fechaHora, eur, ROLES, rolNombre, MADUREZ, BadgeMadurez, PRIO_EN } from './util.js';
+import { api, toast, useAsync, fechaHora, eur, ROLES, rolNombre, MADUREZ, BadgeMadurez, PRIO_EN } from './util.js';
 import { AltaRapida } from './demandas.js';
 
 const sinT = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // ---------- Listas ----------
 const PESTANAS = [['clientes', 'Clients and projects'], ['agencias', 'Agencies'], ['contactos', 'Managers and contacts'], ['personas', 'Team']];
+// Piezas comunes de los formularios de edición de las listas
+const Activo = ({ edit, setEdit }) => html`<label class="chk"><input type="checkbox" checked=${!!edit.activo} onChange=${(e) => setEdit({ ...edit, activo: e.target.checked ? 1 : 0 })} /> Active</label>`;
+const PieModal = ({ onCancel }) => html`<div class="row acciones-modal"><span class="spacer"></span><button type="button" onClick=${onCancel}>Cancel</button><button class="primary" type="submit">Save</button></div>`;
+
 export function Maestros({ tab, me, cat, recargaCat }) {
   return html`<h1>Lists</h1>
     <div class="seg" role="tablist" style="margin-bottom:12px">${PESTANAS.map(([k, n]) => html`<a role="tab" class="btn" aria-selected=${tab === k} aria-pressed=${tab === k} href=${`#/maestros/${k}`}>${n}</a>`)}</div>
@@ -71,9 +75,9 @@ function Agencias({ me, cat, recargaCat }) {
         <label class="f"><span>Domain</span><input list="l-dom" value=${edit.dominio || ''} onInput=${(e) => setEdit({ ...edit, dominio: e.target.value })} /><datalist id="l-dom">${dominios.map((x) => html`<option value=${x} />`)}</datalist></label>
         <label class="f"><span>Maturity</span><select value=${edit.madurez || ''} onChange=${(e) => setEdit({ ...edit, madurez: e.target.value })}>${MADUREZ.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select></label>
         <label class="f wide"><span>Summary</span><textarea rows="3" value=${edit.resumen || ''} onInput=${(e) => setEdit({ ...edit, resumen: e.target.value })}></textarea></label>
-        <label class="chk"><input type="checkbox" checked=${!!edit.activo} onChange=${(e) => setEdit({ ...edit, activo: e.target.checked ? 1 : 0 })} /> Active</label>
+        <${Activo} edit=${edit} setEdit=${setEdit} />
       </div>
-      <div class="row acciones-modal"><span class="spacer"></span><button type="button" onClick=${() => setEdit(null)}>Cancel</button><button class="primary" type="submit">Save</button></div>
+      <${PieModal} onCancel=${() => setEdit(null)} />
     </form></div>`}`;
 }
 
@@ -126,9 +130,9 @@ function Personas({ me, cat, recargaCat }) {
           <datalist id="l-usuarios">${(usuarios.data || []).map((u) => html`<option value=${u.email}>${u.nombre || u.usuario || ''}</option>`)}</datalist></label>
         <label class="f"><span>Rate (€/day)</span><input type="number" min="0" value=${edit.tarifa_dia} onInput=${(e) => setEdit({ ...edit, tarifa_dia: e.target.value })} placeholder="role rate" /></label>
         <label class="f"><span>Capacity for innovation (%)</span><input type="number" min="0" max="100" value=${edit.capacidad} onInput=${(e) => setEdit({ ...edit, capacidad: e.target.value })} /></label>
-        <label class="chk"><input type="checkbox" checked=${!!edit.activo} onChange=${(e) => setEdit({ ...edit, activo: e.target.checked ? 1 : 0 })} /> Active</label>
+        <${Activo} edit=${edit} setEdit=${setEdit} />
       </div>
-      <div class="row acciones-modal"><span class="spacer"></span><button type="button" onClick=${() => setEdit(null)}>Cancel</button><button class="primary" type="submit">Save</button></div>
+      <${PieModal} onCancel=${() => setEdit(null)} />
     </form></div>`}`;
 }
 

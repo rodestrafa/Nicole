@@ -1,6 +1,6 @@
 // Nicole: demanda de innovación. Shell de la app (login, menú, rutas), con el mismo frontal que Charlize.
 import { html, render, useState, useEffect } from '/vendor/preact-htm.js';
-import { api, toast, ir, ICONOS, ROLES, rolNombre } from './util.js';
+import { api, toast, ICONOS, ROLES, rolNombre } from './util.js';
 import { Inicio, Lista, Kanban, Gantt, Capacidad, Demanda } from './demandas.js';
 import { Maestros, Usuarios, Ajustes, Historial, Ayuda } from './admin.js';
 
@@ -123,7 +123,7 @@ function App() {
   const [, setVistasN] = useState(0);
   useEffect(() => { const h = () => setR(ruta()); addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
   useEffect(() => { document.title = `${TITULOS[r[0]] || 'Home'} · Nicole`; }, [r[0]]);
-  useEffect(() => { try { localStorage.menuCortoNicole = menuCorto ? '1' : '0'; } catch {} }, [menuCorto]);
+  useEffect(() => { try { localStorage.menuCortoNicole = menuCorto ? '1' : '0'; } catch { /* sin almacenamiento local: no se recuerda */ } }, [menuCorto]);
   useEffect(() => { api('version').then((v) => setVersion(v.version)).catch(() => {}); }, []);
   useEffect(() => { const h = () => setVistasN((n) => n + 1); addEventListener('nicole-vistas', h); return () => removeEventListener('nicole-vistas', h); }, []);
   const cuentaAvisos = () => api('avisos').then((a) => setNAvisos(a.sin_leer + a.pendientes.length)).catch(() => {});
@@ -136,7 +136,7 @@ function App() {
     if (!m.debe_cambiar) recargaCat();
   }).catch((e) => { setMe(null); setErr(e); });
   useEffect(() => { cargaMe(); }, []);
-  const cambiaTema = () => { const t = tema === 'claro' ? 'oscuro' : 'claro'; document.documentElement.dataset.theme = t; setTema(t); try { localStorage.tema = t; } catch {} };
+  const cambiaTema = () => { const t = tema === 'claro' ? 'oscuro' : 'claro'; document.documentElement.dataset.theme = t; setTema(t); try { localStorage.tema = t; } catch { /* sin almacenamiento local: no se recuerda */ } };
 
   if (r[0] === 'join' && r[1] && !me) return html`<${Unirse} token=${r[1]} onOk=${cargaMe} />`;
   if (err && /authenticated/i.test(err.message)) return html`<${Login} onOk=${cargaMe} version=${version} />`;

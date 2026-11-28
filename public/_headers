@@ -1,0 +1,10 @@
+# Cabeceras de seguridad de Cloudflare Pages para el frontal (la API pone las suyas en functions/api).
+# Si se cambia el script en línea de index.html, hay que recalcular su hash sha256 en script-src.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: same-origin
+  Permissions-Policy: microphone=(self), camera=(), geolocation=(), payment=()
+  Cross-Origin-Opener-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-lUG1gLOvxk2d555HTJAYowCpEcMa7Ji+zul+aClZics='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

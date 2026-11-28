@@ -1,7 +1,7 @@
 // Dictado con el reconocimiento de voz del navegador (Chrome, Edge, Safari), copiado de Charlize.
 // El texto dictado va al asistente de IA, que rellena el formulario; siempre se revisa antes de crear.
 
-import { html, useState, useEffect, useRef } from '/vendor/preact-htm.js';
+import { useState, useEffect, useRef } from '/vendor/preact-htm.js';
 
 const SR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 export const vozSoportada = !!SR;
