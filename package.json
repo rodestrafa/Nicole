@@ -7,7 +7,7 @@
     "dev": "wrangler pages dev",
     "desplegar": "./scripts/desplegar.sh",
     "test": "./scripts/probar.sh",
-    "test:unit": "node --test tests/prioridad.test.mjs",
+    "test:unit": "node --test tests/prioridad.test.mjs tests/calculos.test.mjs",
     "lint": "eslint .",
     "test:ui": "./scripts/probar.sh ui"
   },

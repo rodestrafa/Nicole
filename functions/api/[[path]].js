@@ -2,7 +2,7 @@
 // Misma base que Charlize (login propio, sesiones, invitaciones, IA con Workers AI o Claude), con datos y base de datos propios.
 import { CLIENTES, AGENCIAS, EQUIPO, SECTORES, PAISES, REGLAS_PRIORIDAD, prioridadSugerida } from './_maestros.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 // ---------- Catálogos ----------
 const ROLES = ['admin', 'principal_director', 'director', 'architect', 'pm', 'builder'];
@@ -428,7 +428,12 @@ async function updateDemanda(db, id, body, user, rol) {
   const actual = { agencias: (await db.prepare('SELECT agencia_id FROM demanda_agencias WHERE demanda_id = ? ORDER BY rowid').bind(id).all()).results.map((x) => x.agencia_id) };
   const rel = await guardaRelaciones(db, id, body, rol, actual, user, d.titulo || antes.titulo);
   if (rel.error) return err(rel.error, 403);
-  const todo = [...cambios, ...rel.cambios];
+  await registraEdicion(db, id, d, antes, cambios, rel.cambios, user);
+  return json({ ok: true });
+}
+// Historial y avisos tras editar: un evento con todos los cambios; si cambia el estado se avisa al equipo, si no se recalcula
+async function registraEdicion(db, id, d, antes, cambios, cambiosRel, user) {
+  const todo = [...cambios, ...cambiosRel];
   const cambiaEstado = 'estado' in d && d.estado !== antes.estado;
   if (todo.length) {
     if (!cambios.length) await db.prepare(`UPDATE demandas SET actualizado = datetime('now') WHERE id = ?`).bind(id).run();
@@ -436,7 +441,6 @@ async function updateDemanda(db, id, body, user, rol) {
   }
   if (cambiaEstado) await avisaEquipo(db, id, `“${d.titulo || antes.titulo}” moved to ${d.estado}`, user);
   else await autoEstado(db, id, user);
-  return json({ ok: true });
 }
 
 // ---------- Adjuntos ----------
@@ -651,9 +655,7 @@ function numeroIA(t) {
 function normalizaIA(r, c) {
   const out = {};
   for (const k of CAMPOS_IA) out[k] = r[k] == null ? '' : String(r[k]).trim();
-  if (!TIPOS.includes(out.tipo)) out.tipo = '';
-  if (!PRIORIDADES.includes(out.prioridad)) out.prioridad = '';
-  if (!CRITICIDADES.includes(out.criticidad)) out.criticidad = '';
+  for (const [k, lista] of [['tipo', TIPOS], ['prioridad', PRIORIDADES], ['criticidad', CRITICIDADES]]) if (!lista.includes(out[k])) out[k] = '';
   out.cliente_id = c.clientes.some((x) => String(x.id) === out.cliente_id) ? Number(out.cliente_id) : '';
   out.manager_id = c.contactos.some((x) => String(x.id) === out.manager_id && x.es_manager) ? Number(out.manager_id) : '';
   out.proyecto_id = '';

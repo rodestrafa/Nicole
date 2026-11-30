@@ -1,5 +1,22 @@
 # Cambios
 
+## 1.2.0 · 30/11/2026
+
+Contraseñas
+- Dar acceso y «New temporary password» generan una contraseña temporal aleatoria (12 caracteres, p. ej. `Ab3k-9Xqm-Tz7p`) que el admin ve una sola vez para pasarla en privado. No se guarda en claro ni en el historial. Antes era siempre `1111`.
+- Mínimo de 8 caracteres al registrarse con invitación y al cambiar la contraseña (antes 4). Las contraseñas actuales siguen funcionando; la regla se aplica al cambiarlas.
+- Al cambiarla no se puede repetir la temporal ni usar `1111`.
+- Solo el primer administrador (`ADMIN_EMAIL`) entra la primera vez con `1111`, y debe cambiarla al entrar.
+- Resetear la contraseña de un email que no existe responde 404.
+
+Pruebas
+- `npm run test:ui`: 17 pruebas de interfaz con navegador (Playwright) que recorren todas las pantallas: login, primer acceso, Inicio, listas, alta y ficha de una request, lista con filtros y vistas, Kanban, Gantt, Capacity, Users, Settings, History, Help, el builder con su contraseña temporal y la consola sin errores ni bloqueos de la CSP.
+- 6 pruebas unitarias nuevas de los cálculos del frontal (filtros, carga del equipo, Inicio) y 1 de API para el reset.
+
+Mantenibilidad (sin cambios de funcionamiento)
+- Pantallas del frontal partidas en componentes pequeños: `App` (complejidad 46), `Demanda` (47), `Inicio` (36), la fila de líneas (34), `AsistenteIA` (28), `CamposCliente` (22), `Tarjeta` y `Barra` del Gantt (17), y en la API `updateDemanda` y `normalizaIA` (16). ESLint: 0 avisos de complejidad (umbral 15).
+- Cálculos sin interfaz (filtros, capacidad, resumen de Inicio) en `public/js/calculos.js`, probados con `node --test`.
+
 ## 1.1.0 · 28/11/2026
 
 Revisión de calidad estática (tipo Sonar). Sin cambios funcionales salvo los de seguridad que se indican.

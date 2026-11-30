@@ -20,12 +20,14 @@ Mismo frontal y estilos que Charlize, pero proyecto aparte: repo, Cloudflare Pag
 - `public/`: frontal (Preact + htm sin compilación). `js/app.js` shell, `js/demandas.js` requests y vistas, `js/admin.js` listas y administración.
 - `functions/api/[[path]].js`: API única (Pages Functions). Crea las tablas y carga los maestros en el primer acceso.
 - `public/js/prioridad.js`: prioridad sugerida por reglas, compartida por el navegador y la API.
+- `public/js/calculos.js`: cálculos del frontal sin interfaz (filtros, capacidad, resumen de Inicio), con pruebas unitarias.
 - `functions/api/_maestros.js`: clientes del budget, agencias del QS AI Offering, equipo, países, sectores y reglas de prioridad iniciales.
 - `schema.sql`: documentación del esquema (la API lo aplica sola).
 
 ## Calidad
 
-- `npm test`: arranca Nicole en local con una base de datos vacía (sin tocar Cloudflare) y pasa las pruebas de `tests/`.
+- `npm test`: arranca Nicole en local con una base de datos vacía (sin tocar Cloudflare) y pasa las pruebas de API y unitarias de `tests/`.
+- `npm run test:ui`: lo mismo con las pruebas de interfaz de `tests/ui/` en un navegador. La primera vez en un Mac: `npx playwright install chromium`.
 - `npm run lint`: análisis estático con ESLint.
 - `public/_headers`: cabeceras de seguridad del frontal. Si cambias el script en línea de `index.html`, recalcula su hash en la CSP.
 
