@@ -18,7 +18,7 @@ function Login({ onOk, version }) {
     try { await api('login', { method: 'POST', body: { login, password } }); onOk(); } catch (er) { setError(er.message); }
   }
   return html`<main class="auth"><form class="panel" onSubmit=${entrar}>
-    <div class="marca"><${Logo} /><div><b>Nicole</b><div class="small muted">Innovation demand · first time? Use your email and the password 1111</div></div></div>
+    <div class="marca"><${Logo} /><div><b>Nicole</b><div class="small muted">Innovation demand · first time? Use the password the admin gave you</div></div></div>
     <div class="grid" style="grid-template-columns:1fr">
       <label class="f"><span>Email or username</span><input value=${login} onInput=${(e) => setLogin(e.target.value)} autocomplete="username" autofocus /></label>
       <label class="f"><span>Password</span><input type="password" value=${password} onInput=${(e) => setPassword(e.target.value)} autocomplete="current-password" /></label>
@@ -49,7 +49,7 @@ function Unirse({ token, onOk }) {
       <label class="f"><span>NTT DATA email</span><input type="email" required value=${f.email} onInput=${set('email')} autocomplete="email" placeholder="name.surname@nttdata.com" /></label>
       <label class="f"><span>Full name</span><input value=${f.nombre} onInput=${set('nombre')} autocomplete="name" /></label>
       <label class="f"><span>Username</span><input required value=${f.usuario} onInput=${set('usuario')} autocomplete="username" pattern="[A-Za-z0-9._\-]{3,30}" /></label>
-      <label class="f"><span>Password (at least 4 characters)</span><input type="password" required minlength="4" value=${f.password} onInput=${set('password')} autocomplete="new-password" /></label>
+      <label class="f"><span>Password (at least 8 characters)</span><input type="password" required minlength="8" value=${f.password} onInput=${set('password')} autocomplete="new-password" /></label>
       <label class="f"><span>Repeat password</span><input type="password" required value=${f.rep} onInput=${set('rep')} autocomplete="new-password" /></label>
       ${error && html`<p class="error" role="alert">${error}</p>`}
       <button class="primary full" type="submit">Create account</button>
@@ -98,7 +98,7 @@ function CambiarPassword({ me, onOk, forzado, version }) {
       <label class="f"><span>Full name</span><input value=${nombre} onInput=${(e) => setNombre(e.target.value)} autocomplete="name" /></label>
       <label class="f"><span>Username</span><input value=${usuario} onInput=${(e) => setUsuario(e.target.value)} placeholder="e.g. rrodriguez" autocomplete="username" /></label>
       ${!forzado && html`<label class="f"><span>Current password</span><input type="password" value=${actual} onInput=${(e) => setActual(e.target.value)} /></label>`}
-      <label class="f"><span>New password (at least 4 characters)</span><input type="password" value=${nueva} onInput=${(e) => setNueva(e.target.value)} autocomplete="new-password" /></label>
+      <label class="f"><span>New password (at least 8 characters)</span><input type="password" value=${nueva} onInput=${(e) => setNueva(e.target.value)} autocomplete="new-password" /></label>
       <label class="f"><span>Repeat the new password</span><input type="password" value=${rep} onInput=${(e) => setRep(e.target.value)} autocomplete="new-password" /></label>
     </div>
     ${error && html`<p class="small" style="color:var(--bad)" role="alert">${error}</p>`}

@@ -718,8 +718,21 @@ async function rutaIA(db, env, m, id, body, user) {
 }
 
 // ---------- Login propio (como Charlize) ----------
-// El primer administrador (ADMIN_EMAIL) entra con su email y 1111 y debe cambiarla. Al resto se le invita con un enlace o se le da acceso con 1111.
+// Solo el primer administrador (ADMIN_EMAIL) entra con su email y 1111, y debe cambiarla al entrar.
+// Al resto se le invita con un enlace o se le da acceso con una contraseña temporal aleatoria que ve el admin una sola vez.
 const PASS_INICIAL = '1111';
+const MIN_PASS = 8;
+const ERROR_MIN_PASS = `Password must be at least ${MIN_PASS} characters`;
+// Sin caracteres que se confunden al dictarlos (0/O, 1/l/I). 12 caracteres de 55 posibles: unos 69 bits
+const ALFABETO_TEMP = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function passTemporal() {
+  const limite = 256 - (256 % ALFABETO_TEMP.length); // sin sesgo de módulo
+  const out = [];
+  while (out.length < 12) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) if (b < limite && out.length < 12) out.push(ALFABETO_TEMP[b % ALFABETO_TEMP.length]);
+  }
+  return `${out.slice(0, 4).join('')}-${out.slice(4, 8).join('')}-${out.slice(8).join('')}`;
+}
 const DIAS_SESION = 30;
 const ITER = 20000;
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -768,8 +781,8 @@ async function login(db, body) {
 }
 async function cambiarPassword(db, u, body) {
   const nueva = String(body.nueva || '');
-  if (nueva.length < 4) return err('Password must be at least 4 characters');
-  if (nueva === PASS_INICIAL) return err('Choose a password different from the initial one');
+  if (nueva.length < MIN_PASS) return err(ERROR_MIN_PASS);
+  if (nueva === PASS_INICIAL || igualSeguro(await hashPass(nueva, u.salt), u.hash)) return err('Choose a password different from the current one');
   if (!u.debe_cambiar && !igualSeguro(await hashPass(String(body.actual || ''), u.salt), u.hash)) return err('The current password is incorrect', 401);
   const usuario = String(body.usuario ?? u.usuario ?? '').trim();
   if (!/^[A-Za-z0-9._-]{3,30}$/.test(usuario)) return err('Username must be 3-30 letters, numbers, dots or dashes');
@@ -788,7 +801,7 @@ async function registro(db, body) {
   const pass = String(body.password || '');
   if (!EMAIL_NTT.test(email)) return err('Use your NTT DATA email address');
   if (!/^[A-Za-z0-9._-]{3,30}$/.test(usuario)) return err('Username: 3-30 characters, letters, numbers, dot, dash or underscore');
-  if (pass.length < 4) return err('Password must be at least 4 characters');
+  if (pass.length < MIN_PASS) return err(ERROR_MIN_PASS);
   if (await db.prepare('SELECT 1 FROM usuarios WHERE email = ?').bind(email).first()) return err('That email already has an account. Sign in instead.', 409);
   if (await db.prepare('SELECT 1 FROM usuarios WHERE lower(usuario) = lower(?)').bind(usuario).first()) return err('That username is taken', 409);
   const salt = nuevoSalt();
@@ -803,10 +816,12 @@ async function altaUsuario(db, body, actor) {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err('Invalid email');
   const rol = ROLES.includes(body.rol) ? body.rol : 'builder';
   const salt = nuevoSalt();
-  const r = await db.prepare('INSERT INTO usuarios (email, rol, hash, salt) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING email').bind(email, rol, await hashPass(PASS_INICIAL, salt), salt).first();
+  const temporal = passTemporal();
+  const r = await db.prepare('INSERT INTO usuarios (email, rol, hash, salt) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING email').bind(email, rol, await hashPass(temporal, salt), salt).first();
   if (!r) return err('That email already has access', 409);
-  await log(db, 'usuario', email, 'alta', `Role ${rol} · initial password 1111`, actor);
-  return json({ ok: true }, 201);
+  await log(db, 'usuario', email, 'alta', `Role ${rol} · temporary password`, actor);
+  // La contraseña temporal solo viaja en esta respuesta: no se guarda en claro ni en el historial
+  return json({ ok: true, temporal }, 201);
 }
 async function cambiaRol(db, id, body, actor) {
   if (!ROLES.includes(body.rol)) return err('Unknown role');
@@ -817,10 +832,12 @@ async function cambiaRol(db, id, body, actor) {
 }
 async function resetPassword(db, id, actor) {
   const salt = nuevoSalt();
-  await db.prepare('UPDATE usuarios SET hash = ?, salt = ?, debe_cambiar = 1, intentos = 0, bloqueado_hasta = NULL WHERE email = ?').bind(await hashPass(PASS_INICIAL, salt), salt, id).run();
+  const temporal = passTemporal();
+  const r = await db.prepare('UPDATE usuarios SET hash = ?, salt = ?, debe_cambiar = 1, intentos = 0, bloqueado_hasta = NULL WHERE email = ? RETURNING email').bind(await hashPass(temporal, salt), salt, id).first();
+  if (!r) return err('Not found', 404);
   await db.prepare('DELETE FROM sesiones WHERE email = ?').bind(id).run();
-  await log(db, 'usuario', id, 'reset', 'Password reset to 1111', actor);
-  return json({ ok: true });
+  await log(db, 'usuario', id, 'reset', 'Temporary password issued', actor);
+  return json({ ok: true, temporal });
 }
 async function bajaUsuario(db, id, actor) {
   if (id === actor) return err('You cannot remove your own access');

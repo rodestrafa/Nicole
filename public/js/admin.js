@@ -137,29 +137,47 @@ function Personas({ me, cat, recargaCat }) {
 }
 
 // ---------- Usuarios ----------
+function AvisoTemporal({ temporal, onClose }) {
+  async function copiar() {
+    try { await navigator.clipboard.writeText(temporal.pass); toast('Copied'); } catch { toast('Select the password and copy it by hand', true); }
+  }
+  return html`<div class="panel aviso-temporal" role="status">
+    <p><b>Temporary password for ${temporal.email}</b></p>
+    <p class="row"><code class="pass-temporal">${temporal.pass}</code><button type="button" onClick=${copiar}>Copy</button></p>
+    <p class="small muted">Send it to them privately. It is shown only now: Nicole does not keep it. They will choose their own password on first sign-in.</p>
+    <div class="row"><span class="spacer"></span><button type="button" onClick=${onClose}>Done</button></div>
+  </div>`;
+}
+
 export function Usuarios({ me, onInvitar }) {
   const { data, reload } = useAsync(() => api('usuarios'), []);
   const [email, setEmail] = useState('');
   const [rol, setRol] = useState('architect');
+  // Contraseña temporal recién generada: solo se muestra aquí, una vez, para que el admin la copie y la pase
+  const [temporal, setTemporal] = useState(null);
   async function alta(e) {
     e.preventDefault();
-    try { await api('usuarios', { method: 'POST', body: { email, rol } }); setEmail(''); reload(); toast(`Access granted. Sign in with ${email} and the password 1111`); } catch (er) { toast(er.message, true); }
+    try { const r = await api('usuarios', { method: 'POST', body: { email, rol } }); setTemporal({ email, pass: r.temporal }); setEmail(''); reload(); } catch (er) { toast(er.message, true); }
   }
   async function cambiaRol(u, r) { try { await api(`usuarios/${encodeURIComponent(u.email)}`, { method: 'PUT', body: { rol: r } }); reload(); toast(`${u.usuario || u.email}: ${rolNombre(r)}`); } catch (er) { toast(er.message, true); } }
-  async function reset(u) { if (!confirm(`Reset the password of ${u.email} to 1111?`)) return; await api(`usuarios/${encodeURIComponent(u.email)}/reset`, { method: 'POST' }); reload(); toast('Reset to 1111'); }
+  async function reset(u) {
+    if (!confirm(`Give ${u.email} a new temporary password? Their current password stops working.`)) return;
+    try { const r = await api(`usuarios/${encodeURIComponent(u.email)}/reset`, { method: 'POST' }); setTemporal({ email: u.email, pass: r.temporal }); reload(); } catch (er) { toast(er.message, true); }
+  }
   async function baja(u) { if (!confirm(`Remove access for ${u.email}?`)) return; try { await api(`usuarios/${encodeURIComponent(u.email)}`, { method: 'DELETE' }); reload(); } catch (er) { toast(er.message, true); } }
   return html`<div class="row"><h1 style="flex:1">Users</h1><button onClick=${onInvitar}>Invite with a link</button></div>
     <form class="panel row" onSubmit=${alta}>
       <input style="max-width:320px" type="email" placeholder="email@nttdata.com" value=${email} onInput=${(e) => setEmail(e.target.value)} aria-label="Email" />
       <select style="width:auto" value=${rol} onChange=${(e) => setRol(e.target.value)} aria-label="Role">${ROLES.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select>
       <button class="primary" type="submit" disabled=${!email}>Grant access</button>
-      <span class="small muted">They sign in with their email and the password 1111 and choose their own on first sign-in. Remember to link them to their person in Lists › Team.</span>
+      <span class="small muted">Nicole creates a temporary password for them. They choose their own on first sign-in. Remember to link them to their person in Lists › Team.</span>
     </form>
+    ${temporal && html`<${AvisoTemporal} temporal=${temporal} onClose=${() => setTemporal(null)} />`}
     <div class="panel tabla-scroll" style="padding:0"><table class="t"><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead>
-      <tbody>${(data || []).map((u) => html`<tr><td>${u.email}</td><td>${u.nombre || u.usuario || html`<span class="muted">pending</span>`}${u.debe_cambiar ? html` <span class="badge warn">initial password</span>` : ''}</td>
+      <tbody>${(data || []).map((u) => html`<tr><td>${u.email}</td><td>${u.nombre || u.usuario || html`<span class="muted">pending</span>`}${u.debe_cambiar ? html` <span class="badge warn">temporary password</span>` : ''}</td>
         <td><select value=${u.rol} aria-label=${`Role of ${u.email}`} onChange=${(e) => cambiaRol(u, e.target.value)}>${ROLES.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select></td>
         <td class="small">${u.ultimo_acceso ? fechaHora(u.ultimo_acceso) : '—'}</td>
-        <td class="row"><button onClick=${() => reset(u)}>Reset to 1111</button>${u.email !== me.email && html`<button class="danger" onClick=${() => baja(u)}>Remove access</button>`}</td></tr>`)}</tbody></table></div>`;
+        <td class="row"><button onClick=${() => reset(u)}>New temporary password</button>${u.email !== me.email && html`<button class="danger" onClick=${() => baja(u)}>Remove access</button>`}</td></tr>`)}</tbody></table></div>`;
 }
 
 // ---------- Ajustes ----------

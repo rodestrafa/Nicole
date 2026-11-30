@@ -67,13 +67,20 @@ test('catálogos cargados en el primer acceso', async () => {
 });
 
 test('alta de un builder y su persona del equipo', async () => {
-  assert.equal((await admin('usuarios', { method: 'POST', body: { email: EMAIL_B, rol: 'builder' } })).status, 201);
+  const alta = await admin('usuarios', { method: 'POST', body: { email: EMAIL_B, rol: 'builder' } });
+  assert.equal(alta.status, 201);
+  assert.match(alta.data.temporal, /^[A-Za-z2-9]{4}-[A-Za-z2-9]{4}-[A-Za-z2-9]{4}$/, 'contraseña temporal aleatoria');
   const p = await admin('personas', { method: 'POST', body: { nombre: 'Persona Prueba', email: EMAIL_B, rol: 'builder', tarifa_dia: 400 } });
   assert.equal(p.status, 201);
   ctx.personaB = p.data.id;
-  const l = await builder('login', { method: 'POST', body: { login: EMAIL_B, password: '1111' } });
+  assert.equal((await builder('login', { method: 'POST', body: { login: EMAIL_B, password: '1111' } })).status, 401, '1111 ya no sirve');
+  const l = await builder('login', { method: 'POST', body: { login: EMAIL_B, password: alta.data.temporal } });
   assert.equal(l.status, 200);
-  assert.equal((await builder('password', { method: 'POST', body: { nueva: 'Otra-clave-2', usuario: `b${Date.now() % 1e6}` } })).status, 200);
+  assert.equal(l.data.debe_cambiar, true);
+  const usuario = `b${Date.now() % 1e6}`;
+  assert.equal((await builder('password', { method: 'POST', body: { nueva: 'corta12', usuario } })).status, 400, 'mínimo 8 caracteres');
+  assert.equal((await builder('password', { method: 'POST', body: { nueva: alta.data.temporal, usuario } })).status, 400, 'no puede repetir la temporal');
+  assert.equal((await builder('password', { method: 'POST', body: { nueva: 'Otra-clave-2', usuario } })).status, 200);
 });
 
 test('crear, leer, listar y editar una request', async () => {
@@ -182,6 +189,22 @@ test('bloqueo tras 5 intentos fallidos', async () => {
   const x = cliente();
   for (let i = 0; i < 5; i++) await x('login', { method: 'POST', body: { login: EMAIL_B, password: 'mal' } });
   assert.equal((await x('login', { method: 'POST', body: { login: EMAIL_B, password: 'Otra-clave-2' } })).status, 429);
+});
+
+test('reset de contraseña: nueva temporal, desbloquea y cierra sesiones', async () => {
+  const x = cliente();
+  assert.equal((await builder('me')).status, 200, 'el builder sigue con su sesión abierta');
+  const r1 = await admin(`usuarios/${encodeURIComponent(EMAIL_B)}/reset`, { method: 'POST' });
+  const r2 = await admin(`usuarios/${encodeURIComponent(EMAIL_B)}/reset`, { method: 'POST' });
+  assert.equal(r2.status, 200);
+  assert.notEqual(r1.data.temporal, r2.data.temporal);
+  assert.equal((await builder('me')).status, 401, 'sesión anterior cerrada');
+  assert.equal((await x('login', { method: 'POST', body: { login: EMAIL_B, password: r1.data.temporal } })).status, 401);
+  assert.equal((await x('login', { method: 'POST', body: { login: EMAIL_B, password: r2.data.temporal } })).status, 200);
+  assert.equal((await x('password', { method: 'POST', body: { nueva: 'Otra-clave-2b', usuario: `c${Date.now() % 1e6}` } })).status, 200);
+  assert.equal((await admin('usuarios/nadie%40test.local/reset', { method: 'POST' })).status, 404);
+  const ev = await admin('eventos');
+  assert.ok(!JSON.stringify(ev.data).includes(r2.data.temporal), 'la temporal no queda en el historial');
 });
 
 test('borrar una request (solo admin) y cerrar sesión', async () => {

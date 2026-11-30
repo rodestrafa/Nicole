@@ -8,13 +8,15 @@
     "desplegar": "./scripts/desplegar.sh",
     "test": "./scripts/probar.sh",
     "test:unit": "node --test tests/prioridad.test.mjs",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:ui": "./scripts/probar.sh ui"
   },
   "devDependencies": {
     "wrangler": "4.169.0",
     "eslint": "9.39.5",
     "@eslint/js": "9.39.5",
-    "globals": "17.14.0"
+    "globals": "17.14.0",
+    "playwright": "1.63.0"
   },
   "engines": {
     "node": ">=20"
