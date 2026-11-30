@@ -12,7 +12,7 @@ const EMAIL_B = 'builder.ui@nttdata.com';
 const PERSONA = 'Ana Prueba';
 const TITULO = 'PoC de la prueba de interfaz';
 
-let navegador, ctx, page;
+let navegador, page;
 const errores = [];
 // 401: la primera llamada a /api/me sin sesión y el login fallido; 400: la contraseña corta rechazada a propósito
 const ESPERADOS = [/status of 40[01]/, /Not authenticated/i];
@@ -43,7 +43,7 @@ async function hasta(fn, msg, ms = 6000) {
 
 before(async () => {
   navegador = await chromium.launch();
-  ({ c: ctx, p: page } = await nuevaPagina());
+  ({ p: page } = await nuevaPagina());
 });
 after(async () => { await navegador?.close(); });
 
