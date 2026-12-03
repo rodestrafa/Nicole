@@ -1,6 +1,6 @@
 // Nicole: demanda de innovación. Shell de la app (login, menú, rutas), con el mismo frontal que Charlize.
 import { html, render, useState, useEffect } from '/vendor/preact-htm.js';
-import { api, toast, ir, ICONOS, ROLES, rolNombre } from './util.js';
+import { api, toast, ICONOS, ROLES, rolNombre } from './util.js';
 import { Inicio, Lista, Kanban, Gantt, Capacidad, Demanda } from './demandas.js';
 import { Maestros, Usuarios, Ajustes, Historial, Ayuda } from './admin.js';
 
@@ -18,7 +18,7 @@ function Login({ onOk, version }) {
     try { await api('login', { method: 'POST', body: { login, password } }); onOk(); } catch (er) { setError(er.message); }
   }
   return html`<main class="auth"><form class="panel" onSubmit=${entrar}>
-    <div class="marca"><${Logo} /><div><b>Nicole</b><div class="small muted">Innovation demand · first time? Use your email and the password 1111</div></div></div>
+    <div class="marca"><${Logo} /><div><b>Nicole</b><div class="small muted">Innovation demand · first time? Use the password the admin gave you</div></div></div>
     <div class="grid" style="grid-template-columns:1fr">
       <label class="f"><span>Email or username</span><input value=${login} onInput=${(e) => setLogin(e.target.value)} autocomplete="username" autofocus /></label>
       <label class="f"><span>Password</span><input type="password" value=${password} onInput=${(e) => setPassword(e.target.value)} autocomplete="current-password" /></label>
@@ -49,7 +49,7 @@ function Unirse({ token, onOk }) {
       <label class="f"><span>NTT DATA email</span><input type="email" required value=${f.email} onInput=${set('email')} autocomplete="email" placeholder="name.surname@nttdata.com" /></label>
       <label class="f"><span>Full name</span><input value=${f.nombre} onInput=${set('nombre')} autocomplete="name" /></label>
       <label class="f"><span>Username</span><input required value=${f.usuario} onInput=${set('usuario')} autocomplete="username" pattern="[A-Za-z0-9._\-]{3,30}" /></label>
-      <label class="f"><span>Password (at least 4 characters)</span><input type="password" required minlength="4" value=${f.password} onInput=${set('password')} autocomplete="new-password" /></label>
+      <label class="f"><span>Password (at least 8 characters)</span><input type="password" required minlength="8" value=${f.password} onInput=${set('password')} autocomplete="new-password" /></label>
       <label class="f"><span>Repeat password</span><input type="password" required value=${f.rep} onInput=${set('rep')} autocomplete="new-password" /></label>
       ${error && html`<p class="error" role="alert">${error}</p>`}
       <button class="primary full" type="submit">Create account</button>
@@ -98,7 +98,7 @@ function CambiarPassword({ me, onOk, forzado, version }) {
       <label class="f"><span>Full name</span><input value=${nombre} onInput=${(e) => setNombre(e.target.value)} autocomplete="name" /></label>
       <label class="f"><span>Username</span><input value=${usuario} onInput=${(e) => setUsuario(e.target.value)} placeholder="e.g. rrodriguez" autocomplete="username" /></label>
       ${!forzado && html`<label class="f"><span>Current password</span><input type="password" value=${actual} onInput=${(e) => setActual(e.target.value)} /></label>`}
-      <label class="f"><span>New password (at least 4 characters)</span><input type="password" value=${nueva} onInput=${(e) => setNueva(e.target.value)} autocomplete="new-password" /></label>
+      <label class="f"><span>New password (at least 8 characters)</span><input type="password" value=${nueva} onInput=${(e) => setNueva(e.target.value)} autocomplete="new-password" /></label>
       <label class="f"><span>Repeat the new password</span><input type="password" value=${rep} onInput=${(e) => setRep(e.target.value)} autocomplete="new-password" /></label>
     </div>
     ${error && html`<p class="small" style="color:var(--bad)" role="alert">${error}</p>`}
@@ -110,100 +110,164 @@ function CambiarPassword({ me, onOk, forzado, version }) {
 const TITULOS = { inicio: 'Home', demandas: 'Requests', kanban: 'Kanban', gantt: 'Gantt', capacidad: 'Capacity', demanda: 'Request', maestros: 'Lists', usuarios: 'Users',
   ajustes: 'Settings', historial: 'History', ayuda: 'Help', cuenta: 'My account' };
 
-function App() {
+// ---------- Estado de la app ----------
+const leeLocal = (k, porDefecto) => { try { return localStorage[k] ?? porDefecto; } catch { return porDefecto; } };
+const guardaLocal = (k, v) => { try { localStorage[k] = v; } catch { /* sin almacenamiento local: no se recuerda */ } };
+function useRuta() {
   const [r, setR] = useState(ruta());
+  useEffect(() => { const h = () => setR(ruta()); addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
+  useEffect(() => { document.title = `${TITULOS[r[0]] || 'Home'} · Nicole`; }, [r[0]]);
+  return r;
+}
+function useTema() {
+  const [tema, setTema] = useState(document.documentElement.dataset.theme);
+  const cambia = () => { const t = tema === 'claro' ? 'oscuro' : 'claro'; document.documentElement.dataset.theme = t; setTema(t); guardaLocal('tema', t); };
+  return { tema, cambia };
+}
+function useMenuCorto() {
+  const [corto, setCorto] = useState(() => leeLocal('menuCortoNicole', '0') === '1');
+  useEffect(() => { guardaLocal('menuCortoNicole', corto ? '1' : '0'); }, [corto]);
+  return [corto, setCorto];
+}
+// Usuario, catálogos y versión; err con «authenticated» significa que hay que entrar
+function useSesion() {
   const [me, setMe] = useState(null);
   const [cat, setCat] = useState(null);
   const [err, setErr] = useState(null);
   const [version, setVersion] = useState('');
-  const [tema, setTema] = useState(document.documentElement.dataset.theme);
-  const [menuCorto, setMenuCorto] = useState(() => { try { return localStorage.menuCortoNicole === '1'; } catch { return false; } });
-  const [invitar, setInvitar] = useState(false);
-  const [nAvisos, setNAvisos] = useState(0);
-  const [, setVistasN] = useState(0);
-  useEffect(() => { const h = () => setR(ruta()); addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
-  useEffect(() => { document.title = `${TITULOS[r[0]] || 'Home'} · Nicole`; }, [r[0]]);
-  useEffect(() => { try { localStorage.menuCortoNicole = menuCorto ? '1' : '0'; } catch {} }, [menuCorto]);
   useEffect(() => { api('version').then((v) => setVersion(v.version)).catch(() => {}); }, []);
-  useEffect(() => { const h = () => setVistasN((n) => n + 1); addEventListener('nicole-vistas', h); return () => removeEventListener('nicole-vistas', h); }, []);
-  const cuentaAvisos = () => api('avisos').then((a) => setNAvisos(a.sin_leer + a.pendientes.length)).catch(() => {});
-  useEffect(() => { if (me && !me.debe_cambiar) cuentaAvisos(); }, [me, r[0]]);
-  useEffect(() => { addEventListener('nicole-avisos', cuentaAvisos); return () => removeEventListener('nicole-avisos', cuentaAvisos); }, []);
   const recargaCat = () => api('catalogos').then(setCat).catch((e) => toast(e.message, true));
   window.recargaCatNicole = recargaCat;
-  const cargaMe = () => api('me').then((m) => {
-    setMe(m); setErr(null);
-    if (!m.debe_cambiar) recargaCat();
-  }).catch((e) => { setMe(null); setErr(e); });
+  const cargaMe = () => api('me').then((m) => { setMe(m); setErr(null); if (!m.debe_cambiar) recargaCat(); }).catch((e) => { setMe(null); setErr(e); });
   useEffect(() => { cargaMe(); }, []);
-  const cambiaTema = () => { const t = tema === 'claro' ? 'oscuro' : 'claro'; document.documentElement.dataset.theme = t; setTema(t); try { localStorage.tema = t; } catch {} };
+  const salir = async () => { await api('logout', { method: 'POST' }).catch(() => {}); setMe(null); setErr(new Error('Not authenticated')); };
+  return { me, cat, err, version, cargaMe, recargaCat, salir };
+}
+// Número del menú en Home: líneas por estimar y avisos sin leer
+function useAvisos(me, vista) {
+  const [n, setN] = useState(0);
+  const cuenta = () => api('avisos').then((a) => setN(a.sin_leer + a.pendientes.length)).catch(() => {});
+  useEffect(() => { if (me && !me.debe_cambiar) cuenta(); }, [me, vista]);
+  useEffect(() => { addEventListener('nicole-avisos', cuenta); return () => removeEventListener('nicole-avisos', cuenta); }, []);
+  return n;
+}
+// Las vistas guardadas aparecen en el menú en cuanto se guardan
+function useVistasMenu() {
+  const [, setN] = useState(0);
+  useEffect(() => { const h = () => setN((n) => n + 1); addEventListener('nicole-vistas', h); return () => removeEventListener('nicole-vistas', h); }, []);
+}
 
+// Pantalla previa a la app: entrar, unirse con invitación, cambiar la contraseña o cargando; null si ya se puede entrar
+function Previa({ r, s }) {
+  const { me, cat, err, version, cargaMe } = s;
   if (r[0] === 'join' && r[1] && !me) return html`<${Unirse} token=${r[1]} onOk=${cargaMe} />`;
   if (err && /authenticated/i.test(err.message)) return html`<${Login} onOk=${cargaMe} version=${version} />`;
   if (err) return html`<main><div class="panel"><h2>Cannot access the app</h2><p>${err.message}</p></div></main>`;
-  if (!me) return html`<p class="cargando">Loading…</p>`;
-  if (me.debe_cambiar) return html`<${CambiarPassword} me=${me} forzado onOk=${cargaMe} />`;
-  if (!cat) return html`<p class="cargando">Loading…</p>`;
-  const salir = async () => { await api('logout', { method: 'POST' }).catch(() => {}); setMe(null); setErr(new Error('Not authenticated')); };
-  const [vista, a] = r;
-  const grupos = [
+  if (me?.debe_cambiar) return html`<${CambiarPassword} me=${me} forzado onOk=${cargaMe} />`;
+  if (!me || !cat) return html`<p class="cargando">Loading…</p>`;
+  return null;
+}
+
+function App() {
+  const r = useRuta();
+  const s = useSesion();
+  const tema = useTema();
+  const [menuCorto, setMenuCorto] = useMenuCorto();
+  const [invitar, setInvitar] = useState(false);
+  const nAvisos = useAvisos(s.me, r[0]);
+  useVistasMenu();
+  const previa = Previa({ r, s });
+  if (previa) return previa;
+  const iniciales = (s.me.nombre || s.me.usuario || s.me.email).split(/[\s.@]+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
+  const comun = { me: s.me, tema, iniciales, salir: s.salir };
+  return html`
+    <a class="saltar" href="#contenido" onClick=${(e) => { e.preventDefault(); document.getElementById('contenido')?.focus(); }}>Skip to content</a>
+    <${CabeceraMovil} ...${comun} />
+    <div class=${`shell${menuCorto ? ' corto' : ''}`}>
+      <${Lateral} ...${comun} vista=${r[0]} nAvisos=${nAvisos} menuCorto=${menuCorto} setMenuCorto=${setMenuCorto} onInvitar=${() => setInvitar(true)} version=${s.version} />
+      <main key=${r[0]} class="vista" id="contenido" tabindex="-1">
+        <${Contenido} r=${r} s=${s} onInvitar=${() => setInvitar(true)} />
+      </main>
+    </div>
+    ${invitar && html`<${Compartir} onClose=${() => setInvitar(false)} />`}`;
+}
+
+const BotonTema = ({ tema, conTitulo }) => html`<button class="icono" aria-label=${tema.tema === 'claro' ? 'Switch to dark theme' : 'Switch to light theme'} title=${conTitulo ? 'Light / dark theme' : undefined} onClick=${tema.cambia}>${tema.tema === 'claro' ? ICONOS.luna : ICONOS.sol}</button>`;
+
+function CabeceraMovil({ tema, iniciales, salir }) {
+  return html`<header class="movil">
+    <${Logo} /><b>Nicole</b><span class="spacer"></span>
+    <${BotonTema} tema=${tema} />
+    <a class="yo" href="#/cuenta" aria-label="My account"><span class="avatar" aria-hidden="true">${iniciales}</span></a>
+    <button class="icono" aria-label="Sign out" onClick=${salir}>${ICONOS.salir}</button>
+  </header>`;
+}
+
+// Grupos del menú: [título, [[vista, nombre, descripción]]]
+function gruposMenu(admin) {
+  return [
     ['', [['inicio', 'Home', 'What needs you today: lines to estimate, requests to assign, what ends soon']]],
     ['Requests', [['demandas', 'Requests', 'All requests as a list, with filters and cost'], ['kanban', 'Kanban', 'Requests by status. Drag a card to move it'],
       ['gantt', 'Gantt', 'Who is doing what and when, by person or by request'], ['capacidad', 'Capacity', 'Monthly load of each person against their capacity']]],
     ['Data', [['maestros', 'Lists', 'Clients and projects, agencies, managers and contacts, team'], ['historial', 'History', 'Who changed what, and when']]],
-    ...(me.admin ? [['Admin', [['usuarios', 'Users', 'Access and roles'], ['ajustes', 'Settings', 'Rates, priority rules, AI and the API for Claude']]]] : []),
+    ...(admin ? [['Admin', [['usuarios', 'Users', 'Access and roles'], ['ajustes', 'Settings', 'Rates, priority rules, AI and the API for Claude']]]] : []),
     ['', [['ayuda', 'Help', 'How Nicole works and who can do what']]],
   ];
-  const vistas = me.preferencias?.vistas || [];
+}
+const vistaDelHash = () => new URLSearchParams(location.hash.split('?')[1] || '').get('vista');
+
+function Menu({ me, vista, nAvisos }) {
   const activo = vista === 'demanda' ? 'demandas' : vista;
-  const iniciales = (me.nombre || me.usuario || me.email).split(/[\s.@]+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
-  const vistaActiva = new URLSearchParams(location.hash.split('?')[1] || '').get('vista');
-  return html`
-    <a class="saltar" href="#contenido" onClick=${(e) => { e.preventDefault(); document.getElementById('contenido')?.focus(); }}>Skip to content</a>
-    <header class="movil">
-      <${Logo} /><b>Nicole</b><span class="spacer"></span>
-      <button class="icono" aria-label=${tema === 'claro' ? 'Switch to dark theme' : 'Switch to light theme'} onClick=${cambiaTema}>${tema === 'claro' ? ICONOS.luna : ICONOS.sol}</button>
-      <a class="yo" href="#/cuenta" aria-label="My account"><span class="avatar" aria-hidden="true">${iniciales}</span></a>
-      <button class="icono" aria-label="Sign out" onClick=${salir}>${ICONOS.salir}</button>
-    </header>
-    <div class=${`shell${menuCorto ? ' corto' : ''}`}>
-      <aside class="side">
-        <div class="marca"><${Logo} /><b>Nicole</b></div>
-        <nav aria-label="Main">
-          ${grupos.map(([g, xs]) => html`<div class=${`nav-grupo${g ? '' : ' sin-titulo'}`} role="group" aria-label=${g || 'Home'}>${g && html`<div class="nav-h" aria-hidden="true">${g}</div>`}
-            ${xs.map(([k, n, d]) => html`<a href=${`#/${k}`} class=${activo === k && !vistaActiva ? 'on' : ''} aria-current=${activo === k ? 'page' : undefined} title=${`${n}: ${d}`}>
-              ${ICONOS[k] || ICONOS.ayuda}<span>${n}</span>${k === 'inicio' && nAvisos > 0 ? html`<em aria-label=${`${nAvisos} things for you`}>${nAvisos}</em>` : ''}</a>`)}</div>`)}
-          ${vistas.length > 0 && html`<div class="nav-grupo" role="group" aria-label="My views"><div class="nav-h" aria-hidden="true">My views</div>
-            ${vistas.map((v) => html`<a href=${`#/${v.pagina}?vista=${v.id}`} class=${vistaActiva === v.id ? 'on' : ''} title=${`${v.nombre} (${TITULOS[v.pagina] || v.pagina})${v.defecto ? ' · default' : ''}`}>
-              ${ICONOS[v.pagina] || ICONOS.estrella}<span>${v.nombre}</span></a>`)}</div>`}
-        </nav>
-        <span class="spacer"></span>
-        <div class="pie">
-          <button class="icono" aria-label=${tema === 'claro' ? 'Switch to dark theme' : 'Switch to light theme'} title="Light / dark theme" onClick=${cambiaTema}>${tema === 'claro' ? ICONOS.luna : ICONOS.sol}</button>
-          ${me.admin && html`<button class="icono" aria-label="Invite someone" title="Invite someone" onClick=${() => setInvitar(true)}>${ICONOS.compartir}</button>`}
-          <button class="icono" aria-label=${menuCorto ? 'Expand menu' : 'Collapse menu'} aria-pressed=${menuCorto} title="Collapse menu" onClick=${() => setMenuCorto(!menuCorto)}>${ICONOS.plegar}</button>
-          <a class="yo" href="#/cuenta" title="My account"><span class="avatar" aria-hidden="true">${iniciales}</span><span>${me.usuario || me.email}<small>${rolNombre(me.rol)}</small></span></a>
-          <button class="icono" aria-label="Sign out" title="Sign out" onClick=${salir}>${ICONOS.salir}</button>
-        </div>
-        ${version && html`<div class="version" title="App version">v${version}</div>`}
-      </aside>
-      <main key=${vista} class="vista" id="contenido" tabindex="-1">
-        ${vista === 'inicio' && html`<${Inicio} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
-        ${(vista === 'demandas' || vista === 'join') && html`<${Lista} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
-        ${vista === 'kanban' && html`<${Kanban} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
-        ${vista === 'gantt' && html`<${Gantt} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
-        ${vista === 'capacidad' && html`<${Capacidad} me=${me} cat=${cat} />`}
-        ${vista === 'demanda' && html`<${Demanda} id=${Number(a)} key=${a} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
-        ${vista === 'maestros' && html`<${Maestros} tab=${a || 'clientes'} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
-        ${vista === 'historial' && html`<${Historial} />`}
-        ${vista === 'usuarios' && me.admin && html`<${Usuarios} me=${me} cat=${cat} onInvitar=${() => setInvitar(true)} />`}
-        ${vista === 'ajustes' && me.admin && html`<${Ajustes} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
-        ${vista === 'ayuda' && html`<${Ayuda} me=${me} />`}
-        ${vista === 'cuenta' && html`<${CambiarPassword} me=${me} onOk=${cargaMe} version=${version} />`}
-        ${!TITULOS[vista] && vista !== 'join' && html`<div class="panel"><h2>Page not found</h2><p><a href="#/inicio">Go home</a></p></div>`}
-      </main>
+  const vistaActiva = vistaDelHash();
+  const vistas = me.preferencias?.vistas || [];
+  const contador = (k) => (k === 'inicio' && nAvisos > 0 ? html`<em aria-label=${`${nAvisos} things for you`}>${nAvisos}</em>` : '');
+  return html`<nav aria-label="Main">
+    ${gruposMenu(me.admin).map(([g, xs]) => html`<div class=${`nav-grupo${g ? '' : ' sin-titulo'}`} role="group" aria-label=${g || 'Home'}>${g && html`<div class="nav-h" aria-hidden="true">${g}</div>`}
+      ${xs.map(([k, n, d]) => html`<a href=${`#/${k}`} class=${activo === k && !vistaActiva ? 'on' : ''} aria-current=${activo === k ? 'page' : undefined} title=${`${n}: ${d}`}>
+        ${ICONOS[k] || ICONOS.ayuda}<span>${n}</span>${contador(k)}</a>`)}</div>`)}
+    ${vistas.length > 0 && html`<div class="nav-grupo" role="group" aria-label="My views"><div class="nav-h" aria-hidden="true">My views</div>
+      ${vistas.map((v) => html`<a href=${`#/${v.pagina}?vista=${v.id}`} class=${vistaActiva === v.id ? 'on' : ''} title=${`${v.nombre} (${TITULOS[v.pagina] || v.pagina})${v.defecto ? ' · default' : ''}`}>
+        ${ICONOS[v.pagina] || ICONOS.estrella}<span>${v.nombre}</span></a>`)}</div>`}
+  </nav>`;
+}
+
+function Lateral({ me, tema, iniciales, salir, vista, nAvisos, menuCorto, setMenuCorto, onInvitar, version }) {
+  return html`<aside class="side">
+    <div class="marca"><${Logo} /><b>Nicole</b></div>
+    <${Menu} me=${me} vista=${vista} nAvisos=${nAvisos} />
+    <span class="spacer"></span>
+    <div class="pie">
+      <${BotonTema} tema=${tema} conTitulo />
+      ${me.admin && html`<button class="icono" aria-label="Invite someone" title="Invite someone" onClick=${onInvitar}>${ICONOS.compartir}</button>`}
+      <button class="icono" aria-label=${menuCorto ? 'Expand menu' : 'Collapse menu'} aria-pressed=${menuCorto} title="Collapse menu" onClick=${() => setMenuCorto(!menuCorto)}>${ICONOS.plegar}</button>
+      <a class="yo" href="#/cuenta" title="My account"><span class="avatar" aria-hidden="true">${iniciales}</span><span>${me.usuario || me.email}<small>${rolNombre(me.rol)}</small></span></a>
+      <button class="icono" aria-label="Sign out" title="Sign out" onClick=${salir}>${ICONOS.salir}</button>
     </div>
-    ${invitar && html`<${Compartir} onClose=${() => setInvitar(false)} />`}`;
+    ${version && html`<div class="version" title="App version">v${version}</div>`}
+  </aside>`;
+}
+
+// Qué pantalla pinta cada ruta; las de admin solo para el admin
+const PAGINAS = {
+  inicio: ({ c }) => html`<${Inicio} ...${c} />`,
+  demandas: ({ c }) => html`<${Lista} ...${c} />`,
+  join: ({ c }) => html`<${Lista} ...${c} />`,
+  kanban: ({ c }) => html`<${Kanban} ...${c} />`,
+  gantt: ({ c }) => html`<${Gantt} ...${c} />`,
+  capacidad: ({ c }) => html`<${Capacidad} me=${c.me} cat=${c.cat} />`,
+  demanda: ({ c, a }) => html`<${Demanda} id=${Number(a)} key=${a} ...${c} />`,
+  maestros: ({ c, a }) => html`<${Maestros} tab=${a || 'clientes'} ...${c} />`,
+  historial: () => html`<${Historial} />`,
+  usuarios: ({ c, onInvitar }) => c.me.admin && html`<${Usuarios} me=${c.me} cat=${c.cat} onInvitar=${onInvitar} />`,
+  ajustes: ({ c }) => c.me.admin && html`<${Ajustes} ...${c} />`,
+  ayuda: ({ c }) => html`<${Ayuda} me=${c.me} />`,
+  cuenta: ({ c, s }) => html`<${CambiarPassword} me=${c.me} onOk=${s.cargaMe} version=${s.version} />`,
+};
+function Contenido({ r, s, onInvitar }) {
+  const [vista, a] = r;
+  const c = { me: s.me, cat: s.cat, recargaCat: s.recargaCat };
+  if (!Object.hasOwn(PAGINAS, vista)) return html`<div class="panel"><h2>Page not found</h2><p><a href="#/inicio">Go home</a></p></div>`;
+  return PAGINAS[vista]({ c, a, s, onInvitar });
 }
 
 render(html`<${App} />`, document.getElementById('app'));

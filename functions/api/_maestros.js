@@ -36,16 +36,5 @@ export const REGLAS_PRIORIDAD = [
   { campo: 'sector', texto: 'Industry', prioridad: 'Media' },
   { campo: 'sector', texto: 'Telco & Media', prioridad: 'Media' },
 ];
-// Misma función en public/js/util.js (sugierePrioridad): si se cambia una, cambiar la otra.
-export function prioridadSugerida(cliente, pais, reglas) {
-  const p = pais || cliente?.pais || '';
-  const has = (v, t) => !!t && String(v || '').toLowerCase().includes(String(t).toLowerCase());
-  for (const r of reglas || []) {
-    if (r.campo === 'fuera_espana' ? p && p !== 'España'
-      : r.campo === 'pais' ? has(p, r.texto)
-      : r.campo === 'cliente' ? has(cliente?.nombre, r.texto)
-      : r.campo === 'family' ? has(cliente?.client_family, r.texto)
-      : r.campo === 'sector' ? has(cliente?.sector, r.texto) : false) return r.prioridad;
-  }
-  return cliente || p ? 'Media' : null;
-}
+// La regla se calcula igual en el navegador y en la API: una sola implementación en public/js/prioridad.js
+export { prioridadSugerida } from '../../public/js/prioridad.js';

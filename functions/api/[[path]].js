@@ -2,7 +2,7 @@
 // Misma base que Charlize (login propio, sesiones, invitaciones, IA con Workers AI o Claude), con datos y base de datos propios.
 import { CLIENTES, AGENCIAS, EQUIPO, SECTORES, PAISES, REGLAS_PRIORIDAD, prioridadSugerida } from './_maestros.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.2.0';
 
 // ---------- Catálogos ----------
 const ROLES = ['admin', 'principal_director', 'director', 'architect', 'pm', 'builder'];
@@ -36,11 +36,24 @@ const DEM_CAMPOS = ['titulo', 'tipo', 'estado', 'prioridad', 'criticidad', 'clie
 const NUMERICOS = new Set(['cliente_id', 'proyecto_id', 'manager_id', 'importe', 'esfuerzo_estimado', 'archivada']);
 const FECHAS = new Set(['fecha_solicitud', 'fecha_inicio', 'fecha_fin']);
 
-const json = (data, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+// Cabeceras de seguridad en todas las respuestas de la API (no se interpretan como otro tipo ni se guardan en caché)
+const CABECERAS_SEG = { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'referrer-policy': 'same-origin' };
+const json = (data, status = 200, extra = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...CABECERAS_SEG, ...extra } });
 const err = (msg, status = 400) => json({ error: msg }, status);
 const fechaOk = (f) => f == null || f === '' || /^\d{4}-\d{2}-\d{2}$/.test(String(f));
 const txt = (v, max = 4000) => (v == null || v === '' ? null : String(v).trim().slice(0, max) || null);
+// Ids numéricos de la URL: entero positivo o null (la ruta responde 400)
+const idNum = (v) => (/^\d{1,15}$/.test(String(v ?? '')) ? Number(v) : null);
+// Comparación de cadenas en tiempo constante (hashes de contraseña)
+function igualSeguro(a, b) {
+  const x = String(a), y = String(b);
+  let r = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) r |= (x.charCodeAt(i) || 0) ^ (y.charCodeAt(i) || 0);
+  return r === 0;
+}
+// ¿Cambió un campo? Valores de la base de datos y del formulario pueden llegar como número o como texto ("5" y 5 son iguales)
+const distinto = (a, b) => (a == null || b == null ? (a == null) !== (b == null) : String(a) !== String(b));
 
 async function log(db, entidad, entidad_id, accion, detalle, usuario) {
   await db.prepare('INSERT INTO eventos (entidad, entidad_id, accion, detalle, usuario) VALUES (?,?,?,?,?)')
@@ -96,7 +109,8 @@ async function ensureSchema(db) {
     await db.batch(AGENCIAS.map(([id, n, d, m, r]) => db.prepare('INSERT OR IGNORE INTO agencias (id, nombre, dominio, madurez, resumen) VALUES (?,?,?,?,?)').bind(id, n, d, m, r)));
   }
   if (!(await db.prepare('SELECT 1 FROM personas LIMIT 1').first())) {
-    await db.batch(EQUIPO.map(([n, r, f]) => db.prepare('INSERT INTO personas (nombre, rol, funcion) VALUES (?,?,?)').bind(n, r, f)));
+    // Sin UNIQUE en personas: el WHERE NOT EXISTS evita duplicar el equipo si dos peticiones arrancan a la vez
+    await db.batch(EQUIPO.map(([n, r, f]) => db.prepare('INSERT INTO personas (nombre, rol, funcion) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM personas WHERE nombre = ?)').bind(n, r, f, n)));
   }
   esquemaOk = true;
 }
@@ -114,7 +128,7 @@ async function leeAjustes(db) {
 }
 async function leeReglas(db) {
   const r = await db.prepare(`SELECT valor FROM ajustes WHERE clave = 'reglas_prioridad'`).first();
-  try { const v = JSON.parse(r?.valor || 'null'); if (Array.isArray(v)) return v; } catch {}
+  try { const v = JSON.parse(r?.valor || 'null'); if (Array.isArray(v)) return v; } catch { /* reglas guardadas ilegibles: se usan las iniciales */ }
   return REGLAS_PRIORIDAD;
 }
 async function guardaAjustes(db, body, user) {
@@ -181,8 +195,10 @@ const SQL_DEM = `SELECT d.*, c.nombre AS cliente, c.sector, c.client_family, c.p
   FROM demandas d LEFT JOIN clientes c ON c.id = d.cliente_id LEFT JOIN proyectos p ON p.id = d.proyecto_id LEFT JOIN contactos m ON m.id = d.manager_id`;
 
 async function relaciones(db, ids) {
-  if (!ids.length) return { ag: [], pe: [], co: [] };
-  const lista = ids.join(',');
+  // Solo enteros: la lista va dentro del SQL (D1 limita los parámetros por consulta y aquí puede haber cientos de ids)
+  const limpios = ids.filter(Number.isInteger);
+  if (!limpios.length) return { ag: [], pe: [], co: [] };
+  const lista = limpios.join(',');
   const [ag, pe, co] = await Promise.all([
     db.prepare(`SELECT demanda_id, agencia_id FROM demanda_agencias WHERE demanda_id IN (${lista})`).all(),
     db.prepare(`SELECT dp.*, pe.nombre, pe.email, pe.rol, pe.tarifa_dia, pe.capacidad FROM demanda_personas dp JOIN personas pe ON pe.id = dp.persona_id WHERE dp.demanda_id IN (${lista}) ORDER BY dp.id`).all(),
@@ -198,7 +214,7 @@ function componeDemanda(d, rel, aj, verCostes) {
     pais_propio: d.pais || null,
     pais: d.pais || d.cliente_pais || null,
     agencias: rel.ag.filter((x) => x.demanda_id === d.id).map((x) => x.agencia_id),
-    personas: personas.map(({ tarifa_dia, ...p }) => p),
+    personas: personas.map((p) => { const r = { ...p }; delete r.tarifa_dia; return r; }), // la tarifa no sale de la API
     informar: rel.co.filter((x) => x.demanda_id === d.id && x.tipo === 'informar').map((x) => ({ id: x.contacto_id, nombre: x.nombre, area: x.area })),
     otros: rel.co.filter((x) => x.demanda_id === d.id && x.tipo === 'otro').map((x) => ({ id: x.contacto_id, nombre: x.nombre, area: x.area })),
   };
@@ -224,29 +240,44 @@ async function getDemanda(db, id, rol) {
   const out = componeDemanda(d, rel, aj, puede(rol, 'costes'));
   out.adjuntos = (await db.prepare(`SELECT a.id, a.nombre, a.tipo_doc, a.mime, a.tamano, a.fecha, COALESCE(u.usuario, a.subido_por) AS subido_por
     FROM adjuntos a LEFT JOIN usuarios u ON u.email = a.subido_por WHERE a.demanda_id = ? ORDER BY a.fecha DESC`).bind(id).all()).results;
-  out.eventos = (await db.prepare(`SELECT e.fecha, e.accion, e.detalle, COALESCE(u.usuario, e.usuario) AS usuario FROM eventos e LEFT JOIN usuarios u ON u.email = e.usuario
-    WHERE e.entidad = 'demanda' AND e.entidad_id = ? ORDER BY e.fecha DESC, e.id DESC LIMIT 100`).bind(String(id)).all()).results;
+  out.eventos = filtraEventos((await db.prepare(`SELECT e.entidad, e.fecha, e.accion, e.detalle, COALESCE(u.usuario, e.usuario) AS usuario FROM eventos e LEFT JOIN usuarios u ON u.email = e.usuario
+    WHERE e.entidad = 'demanda' AND e.entidad_id = ? ORDER BY e.fecha DESC, e.id DESC LIMIT 100`).bind(String(id)).all()).results, rol);
   return json(out);
 }
 
+const TEXTOS_LARGOS = new Set(['descripcion', 'notas', 'beneficio']);
+// Normaliza un campo de la demanda: '' → null, números, fechas y longitud máxima. Devuelve { v } o { error }.
+function campoDemanda(k, valor) {
+  let v = valor === '' || valor === undefined ? null : valor;
+  if (NUMERICOS.has(k) && v != null) {
+    v = Number(v);
+    if (!Number.isFinite(v)) return { error: `${k} must be a number` };
+  }
+  if (FECHAS.has(k) && !fechaOk(v)) return { error: `${k}: use the format YYYY-MM-DD` };
+  if (typeof v === 'string') v = v.trim().slice(0, TEXTOS_LARGOS.has(k) ? 20000 : 500);
+  return { v };
+}
+// Reglas de negocio sobre los campos ya normalizados; devuelve el mensaje de error o null
+function errorDemanda(d) {
+  if ('titulo' in d && !d.titulo) return 'The title is required';
+  if ('tipo' in d && !TIPOS.includes(d.tipo)) return 'Unknown type';
+  if ('estado' in d && !ESTADOS.includes(d.estado)) return 'Unknown status';
+  if (d.prioridad && !PRIORIDADES.includes(d.prioridad)) return 'Unknown priority';
+  if (d.criticidad && !CRITICIDADES.includes(d.criticidad)) return 'Unknown criticality';
+  if (d.fecha_inicio && d.fecha_fin && d.fecha_fin < d.fecha_inicio) return 'The end date is before the start date';
+  return null;
+}
 function limpiaDemanda(body) {
   const d = {};
   for (const k of DEM_CAMPOS) {
     if (!(k in body)) continue;
-    let v = body[k];
-    if (v === '' || v === undefined) v = null;
-    if (NUMERICOS.has(k) && v != null) { v = Number(v); if (!Number.isFinite(v)) return { error: `${k} must be a number` }; }
-    if (FECHAS.has(k) && !fechaOk(v)) return { error: `${k}: use the format YYYY-MM-DD` };
-    if (typeof v === 'string') v = v.trim().slice(0, k === 'descripcion' || k === 'notas' || k === 'beneficio' ? 20000 : 500);
+    const { v, error } = campoDemanda(k, body[k]);
+    if (error) return { error };
     d[k] = v;
   }
-  if ('titulo' in d && !d.titulo) return { error: 'The title is required' };
-  if ('tipo' in d && !TIPOS.includes(d.tipo)) return { error: 'Unknown type' };
-  if ('estado' in d && !ESTADOS.includes(d.estado)) return { error: 'Unknown status' };
-  if (d.prioridad && !PRIORIDADES.includes(d.prioridad)) return { error: 'Unknown priority' };
-  if (d.criticidad && !CRITICIDADES.includes(d.criticidad)) return { error: 'Unknown criticality' };
-  if (d.fecha_inicio && d.fecha_fin && d.fecha_fin < d.fecha_inicio) return { error: 'The end date is before the start date' };
-  if ('tecnologias' in d && d.tecnologias) d.tecnologias = [...new Set(d.tecnologias.split(',').map((t) => t.trim()).filter(Boolean))].join(', ');
+  const error = errorDemanda(d);
+  if (error) return { error };
+  if (d.tecnologias) d.tecnologias = [...new Set(d.tecnologias.split(',').map((t) => t.trim()).filter(Boolean))].join(', ');
   return { d };
 }
 
@@ -372,17 +403,24 @@ async function createDemanda(db, body, user, rol) {
   return json({ id: r.id, aviso: rel.error || null }, 201);
 }
 
+// Permisos de una edición, comprobados antes de escribir nada (un 403 no deja cambios a medias). Devuelve el mensaje o null.
+function errorPermisoEdicion(d, body, antes, rol) {
+  if ('prioridad' in d && (d.prioridad ?? null) !== (antes.prioridad ?? null) && !puede(rol, 'priorizar')) return 'Only the admin and directors can change the priority';
+  if ('archivada' in d && Number(d.archivada) !== antes.archivada && !puede(rol, 'priorizar')) return 'Only the admin and directors can discard or archive requests';
+  if (Array.isArray(body.personas) && !puede(rol, 'asignar')) return 'Only the admin, directors and PMs can assign people. Estimate your own line from it';
+  return null;
+}
 async function updateDemanda(db, id, body, user, rol) {
   const antes = await db.prepare('SELECT * FROM demandas WHERE id = ?').bind(id).first();
   if (!antes) return err('Demand not found', 404);
   if (!puede(rol, 'editar') && !(await esAsignado(db, id, user))) return err('You can only edit the requests you work on', 403);
   const { d, error } = limpiaDemanda(body);
   if (error) return err(error);
-  if ('prioridad' in d && (d.prioridad ?? null) !== (antes.prioridad ?? null) && !puede(rol, 'priorizar')) return err('Only the admin and directors can change the priority', 403);
-  if ('archivada' in d && Number(d.archivada) !== antes.archivada && !puede(rol, 'priorizar')) return err('Only the admin and directors can discard or archive requests', 403);
+  const sinPermiso = errorPermisoEdicion(d, body, antes, rol);
+  if (sinPermiso) return err(sinPermiso, 403);
   if (!puede(rol, 'costes')) delete d.importe;
-  const cambios = [];
-  for (const [k, v] of Object.entries(d)) if ((antes[k] ?? null) != (v ?? null)) cambios.push(['descripcion', 'notas', 'beneficio'].includes(k) ? `${k} edited` : `${k}: ${antes[k] ?? '—'} → ${v ?? '—'}`);
+  const cambios = Object.entries(d).filter(([k, v]) => distinto(antes[k], v))
+    .map(([k, v]) => (TEXTOS_LARGOS.has(k) ? `${k} edited` : `${k}: ${antes[k] ?? '—'} → ${v ?? '—'}`));
   if (cambios.length) {
     const cols = Object.keys(d);
     await db.prepare(`UPDATE demandas SET ${cols.map((c) => `${c} = ?`).join(', ')}, actualizado = datetime('now') WHERE id = ?`).bind(...cols.map((c) => d[c]), id).run();
@@ -390,7 +428,12 @@ async function updateDemanda(db, id, body, user, rol) {
   const actual = { agencias: (await db.prepare('SELECT agencia_id FROM demanda_agencias WHERE demanda_id = ? ORDER BY rowid').bind(id).all()).results.map((x) => x.agencia_id) };
   const rel = await guardaRelaciones(db, id, body, rol, actual, user, d.titulo || antes.titulo);
   if (rel.error) return err(rel.error, 403);
-  const todo = [...cambios, ...rel.cambios];
+  await registraEdicion(db, id, d, antes, cambios, rel.cambios, user);
+  return json({ ok: true });
+}
+// Historial y avisos tras editar: un evento con todos los cambios; si cambia el estado se avisa al equipo, si no se recalcula
+async function registraEdicion(db, id, d, antes, cambios, cambiosRel, user) {
+  const todo = [...cambios, ...cambiosRel];
   const cambiaEstado = 'estado' in d && d.estado !== antes.estado;
   if (todo.length) {
     if (!cambios.length) await db.prepare(`UPDATE demandas SET actualizado = datetime('now') WHERE id = ?`).bind(id).run();
@@ -398,7 +441,6 @@ async function updateDemanda(db, id, body, user, rol) {
   }
   if (cambiaEstado) await avisaEquipo(db, id, `“${d.titulo || antes.titulo}” moved to ${d.estado}`, user);
   else await autoEstado(db, id, user);
-  return json({ ok: true });
 }
 
 // ---------- Adjuntos ----------
@@ -438,12 +480,15 @@ async function bajaAdjunto(db, env, id) {
     if (!o) return err('File not found in storage', 404);
     cuerpo = o.body;
   } else cuerpo = Uint8Array.from(atob(a.datos || ''), (c) => c.charCodeAt(0));
-  return new Response(cuerpo, { headers: { 'content-type': a.mime || 'application/octet-stream',
-    'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(a.nombre)}` } });
+  // Siempre como descarga y sin que el navegador reinterprete el tipo (el mime lo envía quien sube el fichero)
+  return new Response(cuerpo, { headers: { ...CABECERAS_SEG, 'content-type': a.mime || 'application/octet-stream',
+    'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(a.nombre)}`, 'content-security-policy': "default-src 'none'; sandbox" } });
 }
-async function borraAdjunto(db, env, id, user) {
+// Borra quien lo subió, quien puede editar requests (admin, directores, architect, PM) o una persona asignada a la request
+async function borraAdjunto(db, env, id, user, rol) {
   const a = await db.prepare('SELECT * FROM adjuntos WHERE id = ?').bind(id).first();
   if (!a) return err('File not found', 404);
+  if (a.subido_por !== user && !puede(rol, 'editar') && !(await esAsignado(db, a.demanda_id, user))) return err('You can only delete files you uploaded or from requests you work on', 403);
   if (a.clave_r2 && env.ADJUNTOS) await env.ADJUNTOS.delete(a.clave_r2);
   await db.prepare('DELETE FROM adjuntos WHERE id = ?').bind(id).run();
   await log(db, 'demanda', a.demanda_id, 'adjunto', `Deleted: ${a.nombre}`, user);
@@ -458,36 +503,58 @@ const MAESTROS = {
   personas: { campos: ['nombre', 'email', 'rol', 'funcion', 'tarifa_dia', 'capacidad', 'activo'], req: 'nombre', permiso: 'admin' },
   agencias: { campos: ['id', 'nombre', 'dominio', 'madurez', 'resumen', 'activo'], req: 'nombre', permiso: 'admin' },
 };
+// Valores del cuerpo limitados a los campos de la lista: '' → null y textos recortados
+function valoresMaestro(def, body) {
+  const v = {};
+  for (const c of def.campos) {
+    if (!(c in body)) continue;
+    const x = body[c];
+    v[c] = x === '' ? null : typeof x === 'string' ? x.trim().slice(0, 2000) : x;
+  }
+  if (v.email) v.email = String(v.email).toLowerCase();
+  return v;
+}
+const slug = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+function errorMaestro(res, v) {
+  if (res === 'personas' && v.rol && !ROLES.includes(v.rol)) return 'Unknown role';
+  if (res === 'agencias' && v.madurez && !MADUREZ.includes(v.madurez)) return 'Unknown maturity';
+  return null;
+}
+async function creaMaestro(db, res, def, v, user) {
+  if (res === 'proyectos' && !(await db.prepare('SELECT 1 FROM clientes WHERE id = ?').bind(Number(v.cliente_id)).first())) return err('Choose the client first');
+  if (res === 'agencias') v.id = slug(v.id || v.nombre);
+  if (!v[def.req]) return err('The name is required');
+  if (res === 'clientes') v.origen = 'app';
+  const cols = Object.keys(v);
+  try {
+    const r = await db.prepare(`INSERT INTO ${res} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) RETURNING id`).bind(...cols.map((c) => v[c])).first();
+    await log(db, res.replace(/s$/, ''), r.id, 'creada', v.nombre, user);
+    return json({ id: r.id }, 201);
+  } catch (e) {
+    if (/UNIQUE/.test(e.message)) return err('It already exists', 409);
+    console.error('maestro', res, e);
+    return err('The record could not be saved', 409);
+  }
+}
+async function editaMaestro(db, res, id, v, user) {
+  delete v.id;
+  if (res === 'proyectos') delete v.cliente_id;
+  const cols = Object.keys(v);
+  if (!cols.length) return json({ ok: true });
+  if ('nombre' in v && !v.nombre) return err('The name is required');
+  await db.prepare(`UPDATE ${res} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).bind(...cols.map((c) => v[c]), res === 'agencias' ? id : Number(id)).run();
+  await log(db, res.replace(/s$/, ''), id, 'editada', cols.map((c) => `${c}: ${c === 'tarifa_dia' ? '***' : v[c] ?? '—'}`).join('; '), user);
+  return json({ ok: true });
+}
+// res siempre es una clave de MAESTROS (tabla y columnas en lista blanca), nunca texto del usuario
 async function maestro(db, res, m, id, body, user, rol) {
   const def = MAESTROS[res];
   if (def.permiso === 'admin' ? rol !== 'admin' : !puede(rol, def.permiso)) return err('You do not have permission to change this list', 403);
-  const v = {};
-  for (const c of def.campos) if (c in body) v[c] = body[c] === '' ? null : typeof body[c] === 'string' ? body[c].trim().slice(0, 2000) : body[c];
-  if (v.email) v.email = String(v.email).toLowerCase();
-  if (res === 'proyectos' && m === 'POST' && !(await db.prepare('SELECT 1 FROM clientes WHERE id = ?').bind(Number(v.cliente_id)).first())) return err('Choose the client first');
-  if (res === 'personas' && v.rol && !ROLES.includes(v.rol)) return err('Unknown role');
-  if (res === 'agencias' && v.madurez && !MADUREZ.includes(v.madurez)) return err('Unknown maturity');
-  if (res === 'agencias' && m === 'POST') v.id = String(v.id || v.nombre || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-  if (m === 'POST') {
-    if (!v[def.req]) return err('The name is required');
-    if (res === 'clientes') v.origen = 'app';
-    const cols = Object.keys(v);
-    try {
-      const r = await db.prepare(`INSERT INTO ${res} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) RETURNING id`).bind(...cols.map((c) => v[c])).first();
-      await log(db, res.replace(/s$/, ''), r.id, 'creada', v.nombre, user);
-      return json({ id: r.id }, 201);
-    } catch (e) { return err(/UNIQUE/.test(e.message) ? 'It already exists' : e.message, 409); }
-  }
-  if (m === 'PUT' && id) {
-    delete v.id;
-    if (res === 'proyectos') delete v.cliente_id;
-    const cols = Object.keys(v);
-    if (!cols.length) return json({ ok: true });
-    if ('nombre' in v && !v.nombre) return err('The name is required');
-    await db.prepare(`UPDATE ${res} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).bind(...cols.map((c) => v[c]), res === 'agencias' ? id : Number(id)).run();
-    await log(db, res.replace(/s$/, ''), id, 'editada', cols.map((c) => `${c}: ${c === 'tarifa_dia' ? '***' : v[c] ?? '—'}`).join('; '), user);
-    return json({ ok: true });
-  }
+  const v = valoresMaestro(def, body);
+  const error = errorMaestro(res, v);
+  if (error) return err(error);
+  if (m === 'POST') return creaMaestro(db, res, def, v, user);
+  if (m === 'PUT' && id) return editaMaestro(db, res, id, v, user);
   return err('Route not found', 404);
 }
 
@@ -519,6 +586,8 @@ async function llamaIA(env, { system, content, schema, max_tokens = 3000 }) {
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(`AI error ${r.status}: ${d.error?.message || 'no details'}`); e.status = 502; throw e; }
+  // El modelo puede declinar (stop_reason "refusal"): sin esto se devolvería un texto vacío y fallaría el JSON
+  if (d.stop_reason === 'refusal') { const e = new Error('The AI declined to process this text. Fill in the form by hand'); e.status = 502; throw e; }
   return (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 const jsonDe = (t) => {
@@ -574,11 +643,19 @@ ${c.contactos.filter((x) => x.activo && x.es_manager).map((x) => `${x.id}|${x.no
 TEAM (id|name|role):
 ${c.personas.filter((x) => x.activo).map((x) => `${x.id}|${x.nombre}|${x.funcion || x.rol || ''}`).join('\n')}`;
   const r = jsonDe(await llamaIA(env, { system, content: `<text>\n${texto.slice(0, 40000)}\n</text>`, schema: ESQUEMA_DEMANDA, max_tokens: 3000 }));
+  return json(normalizaIA(r, c));
+}
+
+// Importes y días que dicta la IA ("220.000", "12,5") → número, o '' si no lo es
+function numeroIA(t) {
+  const limpio = String(t).replace(/[.\s](?=\d{3}\b)/g, '').replace(',', '.');
+  return /^\d+(\.\d+)?$/.test(limpio) ? Number(limpio) : '';
+}
+// La respuesta del modelo nunca se usa tal cual: solo valores de los catálogos, ids existentes y formatos válidos
+function normalizaIA(r, c) {
   const out = {};
   for (const k of CAMPOS_IA) out[k] = r[k] == null ? '' : String(r[k]).trim();
-  if (!TIPOS.includes(out.tipo)) out.tipo = '';
-  if (!PRIORIDADES.includes(out.prioridad)) out.prioridad = '';
-  if (!CRITICIDADES.includes(out.criticidad)) out.criticidad = '';
+  for (const [k, lista] of [['tipo', TIPOS], ['prioridad', PRIORIDADES], ['criticidad', CRITICIDADES]]) if (!lista.includes(out[k])) out[k] = '';
   out.cliente_id = c.clientes.some((x) => String(x.id) === out.cliente_id) ? Number(out.cliente_id) : '';
   out.manager_id = c.contactos.some((x) => String(x.id) === out.manager_id && x.es_manager) ? Number(out.manager_id) : '';
   out.proyecto_id = '';
@@ -586,14 +663,19 @@ ${c.personas.filter((x) => x.activo).map((x) => `${x.id}|${x.nombre}|${x.funcion
     const p = c.proyectos.find((x) => x.cliente_id === out.cliente_id && x.nombre.toLowerCase() === out.proyecto.toLowerCase());
     if (p) out.proyecto_id = p.id;
   }
-  for (const k of ['importe', 'esfuerzo_estimado']) out[k] = /^\d+(\.\d+)?$/.test(out[k].replace(/[.\s](?=\d{3}\b)/g, '').replace(',', '.')) ? Number(out[k].replace(/[.\s](?=\d{3}\b)/g, '').replace(',', '.')) : '';
+  for (const k of ['importe', 'esfuerzo_estimado']) out[k] = numeroIA(out[k]);
   for (const k of ['fecha_inicio', 'fecha_fin']) if (!/^\d{4}-\d{2}-\d{2}$/.test(out[k])) out[k] = '';
-  out.agencias = (Array.isArray(r.agencias) ? r.agencias : []).map(String).filter((a) => c.agencias.some((x) => x.id === a));
   if (!c.paises.includes(out.pais) || out.pais === 'España') out.pais = '';
+  return { ...out, ...relacionesIA(r, c) };
+}
+// Agencias y líneas propuestas por la IA: solo ids de agencias y personas que existen
+function relacionesIA(r, c) {
+  const out = {};
+  out.agencias = (Array.isArray(r.agencias) ? r.agencias : []).map(String).filter((a) => c.agencias.some((x) => x.id === a));
   out.lineas = (Array.isArray(r.lineas) ? r.lineas : []).map((l) => ({ persona_id: Number(l.persona_id), agencia_id: c.agencias.some((x) => x.id === l.agencia_id) ? l.agencia_id : '', funcion: String(l.funcion || '').slice(0, 400) }))
     .filter((l) => c.personas.some((x) => x.id === l.persona_id));
   for (const l of out.lineas) if (l.agencia_id && !out.agencias.includes(l.agencia_id)) out.agencias.push(l.agencia_id);
-  return json(out);
+  return out;
 }
 
 async function transcribir(env, body) {
@@ -638,8 +720,21 @@ async function rutaIA(db, env, m, id, body, user) {
 }
 
 // ---------- Login propio (como Charlize) ----------
-// El primer administrador (ADMIN_EMAIL) entra con su email y 1111 y debe cambiarla. Al resto se le invita con un enlace o se le da acceso con 1111.
+// Solo el primer administrador (ADMIN_EMAIL) entra con su email y 1111, y debe cambiarla al entrar.
+// Al resto se le invita con un enlace o se le da acceso con una contraseña temporal aleatoria que ve el admin una sola vez.
 const PASS_INICIAL = '1111';
+const MIN_PASS = 8;
+const ERROR_MIN_PASS = `Password must be at least ${MIN_PASS} characters`;
+// Sin caracteres que se confunden al dictarlos (0/O, 1/l/I). 12 caracteres de 55 posibles: unos 69 bits
+const ALFABETO_TEMP = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function passTemporal() {
+  const limite = 256 - (256 % ALFABETO_TEMP.length); // sin sesgo de módulo
+  const out = [];
+  while (out.length < 12) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) if (b < limite && out.length < 12) out.push(ALFABETO_TEMP[b % ALFABETO_TEMP.length]);
+  }
+  return `${out.slice(0, 4).join('')}-${out.slice(4, 8).join('')}-${out.slice(8).join('')}`;
+}
 const DIAS_SESION = 30;
 const ITER = 20000;
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -654,20 +749,27 @@ const nuevoToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const cookieSesion = (token, maxAge) => `sesion_nicole=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 const tokenCookie = (request) => (request.headers.get('Cookie') || '').match(/(?:^|;\s*)sesion_nicole=([a-f0-9]{64})/)?.[1];
 
+// Una vez por instancia del worker (como ensureSchema): antes eran una consulta por admin en cada petición
+let adminsOk = false;
 async function asegurarAdmin(db, env) {
+  if (adminsOk) return;
   const admins = String(env.ADMIN_EMAIL || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
   for (const email of admins) {
     if (await db.prepare('SELECT 1 FROM usuarios WHERE email = ?').bind(email).first()) continue;
     const salt = nuevoSalt();
-    await db.prepare(`INSERT INTO usuarios (email, hash, salt, rol) VALUES (?,?,?, 'admin')`).bind(email, await hashPass(PASS_INICIAL, salt), salt).run();
+    // ON CONFLICT: dos peticiones simultáneas en una base de datos nueva daban un 500 por clave duplicada
+    await db.prepare(`INSERT INTO usuarios (email, hash, salt, rol) VALUES (?,?,?, 'admin') ON CONFLICT(email) DO NOTHING`).bind(email, await hashPass(PASS_INICIAL, salt), salt).run();
   }
+  adminsOk = true;
 }
+// Salt fijo para calcular un hash aunque el usuario no exista: misma duración de respuesta, no revela qué usuarios hay
+const SALT_FICTICIO = '00'.repeat(16);
 async function login(db, body) {
   const id = String(body.login || '').trim().toLowerCase();
   const u = await db.prepare('SELECT * FROM usuarios WHERE email = ? OR lower(usuario) = ?').bind(id, id).first();
-  if (!u) return err('Incorrect username or password', 401);
+  if (!u) { await hashPass(String(body.password || ''), SALT_FICTICIO); return err('Incorrect username or password', 401); }
   if (u.bloqueado_hasta && u.bloqueado_hasta > new Date().toISOString()) return err('Too many attempts. Wait 15 minutes or ask the admin to reset your password.', 429);
-  if ((await hashPass(String(body.password || ''), u.salt)) !== u.hash) {
+  if (!igualSeguro(await hashPass(String(body.password || ''), u.salt), u.hash)) {
     const n = u.intentos + 1;
     await db.prepare('UPDATE usuarios SET intentos = ?, bloqueado_hasta = ? WHERE email = ?')
       .bind(n >= 5 ? 0 : n, n >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null, u.email).run();
@@ -677,13 +779,13 @@ async function login(db, body) {
   await db.prepare(`INSERT INTO sesiones (token, email, expira) VALUES (?, ?, datetime('now', '+${DIAS_SESION} days'))`).bind(token, u.email).run();
   await db.prepare(`UPDATE usuarios SET intentos = 0, bloqueado_hasta = NULL, ultimo_acceso = datetime('now') WHERE email = ?`).bind(u.email).run();
   await db.prepare(`DELETE FROM sesiones WHERE expira < datetime('now')`).run();
-  return new Response(JSON.stringify({ ok: true, debe_cambiar: !!u.debe_cambiar }), { headers: { 'content-type': 'application/json', 'set-cookie': cookieSesion(token, DIAS_SESION * 86400) } });
+  return json({ ok: true, debe_cambiar: !!u.debe_cambiar }, 200, { 'set-cookie': cookieSesion(token, DIAS_SESION * 86400) });
 }
 async function cambiarPassword(db, u, body) {
   const nueva = String(body.nueva || '');
-  if (nueva.length < 4) return err('Password must be at least 4 characters');
-  if (nueva === PASS_INICIAL) return err('Choose a password different from the initial one');
-  if (!u.debe_cambiar && (await hashPass(String(body.actual || ''), u.salt)) !== u.hash) return err('The current password is incorrect', 401);
+  if (nueva.length < MIN_PASS) return err(ERROR_MIN_PASS);
+  if (nueva === PASS_INICIAL || igualSeguro(await hashPass(nueva, u.salt), u.hash)) return err('Choose a password different from the current one');
+  if (!u.debe_cambiar && !igualSeguro(await hashPass(String(body.actual || ''), u.salt), u.hash)) return err('The current password is incorrect', 401);
   const usuario = String(body.usuario ?? u.usuario ?? '').trim();
   if (!/^[A-Za-z0-9._-]{3,30}$/.test(usuario)) return err('Username must be 3-30 letters, numbers, dots or dashes');
   if (await db.prepare('SELECT 1 FROM usuarios WHERE lower(usuario) = ? AND email != ?').bind(usuario.toLowerCase(), u.email).first()) return err('That username is taken');
@@ -701,7 +803,7 @@ async function registro(db, body) {
   const pass = String(body.password || '');
   if (!EMAIL_NTT.test(email)) return err('Use your NTT DATA email address');
   if (!/^[A-Za-z0-9._-]{3,30}$/.test(usuario)) return err('Username: 3-30 characters, letters, numbers, dot, dash or underscore');
-  if (pass.length < 4) return err('Password must be at least 4 characters');
+  if (pass.length < MIN_PASS) return err(ERROR_MIN_PASS);
   if (await db.prepare('SELECT 1 FROM usuarios WHERE email = ?').bind(email).first()) return err('That email already has an account. Sign in instead.', 409);
   if (await db.prepare('SELECT 1 FROM usuarios WHERE lower(usuario) = lower(?)').bind(usuario).first()) return err('That username is taken', 409);
   const salt = nuevoSalt();
@@ -711,38 +813,46 @@ async function registro(db, body) {
   await log(db, 'usuario', email, 'alta', `Account created with invite from ${inv.creado_por} (role ${inv.rol})`, email);
   return login(db, { login: email, password: pass });
 }
+async function altaUsuario(db, body, actor) {
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err('Invalid email');
+  const rol = ROLES.includes(body.rol) ? body.rol : 'builder';
+  const salt = nuevoSalt();
+  const temporal = passTemporal();
+  const r = await db.prepare('INSERT INTO usuarios (email, rol, hash, salt) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING email').bind(email, rol, await hashPass(temporal, salt), salt).first();
+  if (!r) return err('That email already has access', 409);
+  await log(db, 'usuario', email, 'alta', `Role ${rol} · temporary password`, actor);
+  // La contraseña temporal solo viaja en esta respuesta: no se guarda en claro ni en el historial
+  return json({ ok: true, temporal }, 201);
+}
+async function cambiaRol(db, id, body, actor) {
+  if (!ROLES.includes(body.rol)) return err('Unknown role');
+  if (id === actor && body.rol !== 'admin') return err('You cannot remove your own admin role');
+  await db.prepare('UPDATE usuarios SET rol = ? WHERE email = ?').bind(body.rol, id).run();
+  await log(db, 'usuario', id, 'rol', body.rol, actor);
+  return json({ ok: true });
+}
+async function resetPassword(db, id, actor) {
+  const salt = nuevoSalt();
+  const temporal = passTemporal();
+  const r = await db.prepare('UPDATE usuarios SET hash = ?, salt = ?, debe_cambiar = 1, intentos = 0, bloqueado_hasta = NULL WHERE email = ? RETURNING email').bind(await hashPass(temporal, salt), salt, id).first();
+  if (!r) return err('Not found', 404);
+  await db.prepare('DELETE FROM sesiones WHERE email = ?').bind(id).run();
+  await log(db, 'usuario', id, 'reset', 'Temporary password issued', actor);
+  return json({ ok: true, temporal });
+}
+async function bajaUsuario(db, id, actor) {
+  if (id === actor) return err('You cannot remove your own access');
+  await db.batch([db.prepare('DELETE FROM sesiones WHERE email = ?').bind(id), db.prepare('DELETE FROM usuarios WHERE email = ?').bind(id)]);
+  await log(db, 'usuario', id, 'baja', null, actor);
+  return json({ ok: true });
+}
 async function gestionUsuarios(db, m, id, sub, body, actor) {
   if (m === 'GET') return json((await db.prepare('SELECT email, usuario, nombre, rol, debe_cambiar, ultimo_acceso, creado FROM usuarios ORDER BY email').all()).results);
-  if (m === 'POST' && !id) {
-    const email = String(body.email || '').trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err('Invalid email');
-    const rol = ROLES.includes(body.rol) ? body.rol : 'builder';
-    const salt = nuevoSalt();
-    const r = await db.prepare('INSERT INTO usuarios (email, rol, hash, salt) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING email').bind(email, rol, await hashPass(PASS_INICIAL, salt), salt).first();
-    if (!r) return err('That email already has access', 409);
-    await log(db, 'usuario', email, 'alta', `Role ${rol} · initial password 1111`, actor);
-    return json({ ok: true }, 201);
-  }
-  if (m === 'PUT' && id) {
-    if (!ROLES.includes(body.rol)) return err('Unknown role');
-    if (id === actor && body.rol !== 'admin') return err('You cannot remove your own admin role');
-    await db.prepare('UPDATE usuarios SET rol = ? WHERE email = ?').bind(body.rol, id).run();
-    await log(db, 'usuario', id, 'rol', body.rol, actor);
-    return json({ ok: true });
-  }
-  if (m === 'POST' && sub === 'reset') {
-    const salt = nuevoSalt();
-    await db.prepare('UPDATE usuarios SET hash = ?, salt = ?, debe_cambiar = 1, intentos = 0, bloqueado_hasta = NULL WHERE email = ?').bind(await hashPass(PASS_INICIAL, salt), salt, id).run();
-    await db.prepare('DELETE FROM sesiones WHERE email = ?').bind(id).run();
-    await log(db, 'usuario', id, 'reset', 'Password reset to 1111', actor);
-    return json({ ok: true });
-  }
-  if (m === 'DELETE' && id) {
-    if (id === actor) return err('You cannot remove your own access');
-    await db.batch([db.prepare('DELETE FROM sesiones WHERE email = ?').bind(id), db.prepare('DELETE FROM usuarios WHERE email = ?').bind(id)]);
-    await log(db, 'usuario', id, 'baja', null, actor);
-    return json({ ok: true });
-  }
+  if (m === 'POST' && !id) return altaUsuario(db, body, actor);
+  if (m === 'PUT' && id) return cambiaRol(db, id, body, actor);
+  if (m === 'POST' && sub === 'reset') return resetPassword(db, id, actor);
+  if (m === 'DELETE' && id) return bajaUsuario(db, id, actor);
   return err('Route not found', 404);
 }
 
@@ -752,10 +862,182 @@ async function backup(db) {
     out[t] = (await db.prepare(`SELECT * FROM ${t}`).all()).results;
   }
   out.adjuntos = (await db.prepare('SELECT id, demanda_id, nombre, tipo_doc, mime, tamano, clave_r2, subido_por, fecha FROM adjuntos').all()).results;
-  return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="nicole-backup-${out.fecha.slice(0, 10)}.json"` } });
+  return json(out, 200, { 'content-disposition': `attachment; filename="nicole-backup-${out.fecha.slice(0, 10)}.json"` });
+}
+
+// ---------- Historial: lo que cada rol puede ver ----------
+// Los cambios de ajustes (tarifas por rol) y de usuarios solo los ve el admin; los importes, quien puede ver costes.
+const ENTIDADES_SOLO_ADMIN = new Set(['ajustes', 'usuario']);
+const RE_IMPORTE = /(^|; )importe: [^;]*/g;
+function filtraEventos(eventos, rol) {
+  const visibles = rol === 'admin' ? eventos : eventos.filter((e) => !ENTIDADES_SOLO_ADMIN.has(e.entidad));
+  if (puede(rol, 'costes')) return visibles;
+  return visibles.map((e) => (e.detalle?.includes('importe:') ? { ...e, detalle: e.detalle.replace(RE_IMPORTE, '$1importe edited') } : e));
 }
 
 // ---------- Router ----------
+// Rutas sin sesión: versión, login, invitaciones, registro y logout. Devuelve null si no es una de ellas.
+async function rutaPublica(db, request, res, id, m, body) {
+  if (res === 'login' && m === 'POST') return login(db, body);
+  if (res === 'invitacion' && m === 'GET') return json({ valida: !!(await db.prepare(`SELECT 1 FROM invitaciones WHERE token = ? AND usado_por IS NULL AND expira > datetime('now')`).bind(String(id || '')).first()) });
+  if (res === 'registro' && m === 'POST') return registro(db, body);
+  if (res === 'logout' && m === 'POST') {
+    const t = tokenCookie(request);
+    if (t) await db.prepare('DELETE FROM sesiones WHERE token = ?').bind(t).run();
+    return json({ ok: true }, 200, { 'set-cookie': cookieSesion('', 0) });
+  }
+  return null;
+}
+
+// Cuenta de la sesión (cookie) o de la API key para Claude (Authorization: Bearer, generada por el admin en Settings; actúa con rol director)
+async function cuentaDe(db, request) {
+  const t = tokenCookie(request);
+  const cuenta = t ? await db.prepare(`SELECT u.* FROM sesiones s JOIN usuarios u ON u.email = s.email WHERE s.token = ? AND s.expira > datetime('now')`).bind(t).first() : null;
+  if (cuenta) return cuenta;
+  const bearer = (request.headers.get('Authorization') || '').match(/^Bearer\s+([a-f0-9]{48})$/i)?.[1];
+  if (!bearer) return null;
+  const h = await db.prepare(`SELECT valor FROM ajustes WHERE clave = 'api_token_hash'`).first();
+  if (h?.valor && igualSeguro(h.valor, await sha256(bearer.toLowerCase()))) return { email: 'api', usuario: 'api', nombre: 'API (Claude)', rol: 'director', debe_cambiar: 0, preferencias: '{}' };
+  return null;
+}
+
+// Cada ruta recibe el contexto c = { db, env, url, m, id, sub, body, user, rol, isAdmin, prefs } y devuelve una Response o undefined (404)
+async function rutaPreferencias({ db, m, body, prefs, user }) {
+  if (m !== 'PUT') return;
+  const clave = String(body.clave || '');
+  if (!/^[a-zA-Z][\w.-]{0,40}$/.test(clave)) return err('Invalid preference key');
+  if (body.valor === null || body.valor === undefined) delete prefs[clave]; else prefs[clave] = body.valor;
+  const s = JSON.stringify(prefs);
+  if (s.length > 60000) return err('Too many preferences saved', 413);
+  await db.prepare('UPDATE usuarios SET preferencias = ? WHERE email = ?').bind(s, user).run();
+  return json({ ok: true });
+}
+
+async function borraDemanda(db, env, id, user) {
+  const d = await db.prepare('SELECT titulo FROM demandas WHERE id = ?').bind(id).first();
+  if (!d) return err('Demand not found', 404);
+  const adj = (await db.prepare('SELECT clave_r2 FROM adjuntos WHERE demanda_id = ? AND clave_r2 IS NOT NULL').bind(id).all()).results;
+  if (env.ADJUNTOS) await Promise.all(adj.map((a) => env.ADJUNTOS.delete(a.clave_r2)));
+  await db.batch(['demanda_agencias', 'demanda_personas', 'demanda_contactos', 'adjuntos', 'avisos'].map((tb) => db.prepare(`DELETE FROM ${tb} WHERE demanda_id = ?`).bind(id))
+    .concat(db.prepare('DELETE FROM demandas WHERE id = ?').bind(id)));
+  await log(db, 'demanda', id, 'borrada', `“${d.titulo}”`, user);
+  return json({ ok: true });
+}
+
+async function rutaDemandas({ db, env, url, m, id, sub, body, user, rol, isAdmin }) {
+  if (!id) {
+    if (m === 'GET') return listDemandas(db, url, rol);
+    if (m === 'POST') return createDemanda(db, body, user, rol);
+    return;
+  }
+  const n = idNum(id);
+  if (n == null) return err('Invalid request id');
+  if (m === 'POST' && sub === 'adjuntos') return subeAdjunto(db, env, n, body, user);
+  if (m === 'GET') return getDemanda(db, n, rol);
+  if (m === 'PUT') return updateDemanda(db, n, body, user, rol);
+  if (m === 'DELETE') return isAdmin ? borraDemanda(db, env, n, user) : err('Only the admin can delete demands', 403);
+}
+
+async function rutaLineas({ db, m, id, body, user, rol }) {
+  if (!id || m !== 'PUT') return;
+  const n = idNum(id);
+  return n == null ? err('Invalid line id') : estimaLinea(db, n, body, user, rol);
+}
+
+async function rutaAvisos({ db, m, id, user }) {
+  if (m === 'GET') {
+    const avisos = (await db.prepare(`SELECT a.*, d.titulo FROM avisos a LEFT JOIN demandas d ON d.id = a.demanda_id WHERE a.email = ? ORDER BY a.fecha DESC, a.id DESC LIMIT 60`).bind(user).all()).results;
+    const pendientes = (await db.prepare(`SELECT dp.id, dp.demanda_id, dp.agencia_id, dp.funcion, d.titulo, d.prioridad, d.estado FROM demanda_personas dp JOIN personas p ON p.id = dp.persona_id
+      JOIN demandas d ON d.id = dp.demanda_id WHERE lower(p.email) = ? AND dp.estimado = 0 AND d.archivada = 0 AND d.estado <> 'done' ORDER BY d.creado`).bind(user).all()).results;
+    return json({ avisos, pendientes, sin_leer: avisos.filter((a) => !a.leido).length });
+  }
+  if (m === 'POST' && id === 'leer') {
+    await db.prepare('UPDATE avisos SET leido = 1 WHERE email = ?').bind(user).run();
+    return json({ ok: true });
+  }
+}
+
+async function rutaToken({ db, m, user, isAdmin }) {
+  if (!isAdmin) return;
+  if (m === 'POST') {
+    const tk = hex(crypto.getRandomValues(new Uint8Array(24)));
+    await db.prepare(`INSERT INTO ajustes (clave, valor) VALUES ('api_token_hash', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor`).bind(await sha256(tk)).run();
+    await log(db, 'ajustes', 'api_token', 'editada', 'New API token created (the previous one stops working)', user);
+    return json({ token: tk }, 201);
+  }
+  if (m === 'DELETE') {
+    await db.prepare(`DELETE FROM ajustes WHERE clave = 'api_token_hash'`).run();
+    await log(db, 'ajustes', 'api_token', 'editada', 'API token revoked', user);
+    return json({ ok: true });
+  }
+}
+
+async function rutaAdjuntos({ db, env, m, id, user, rol }) {
+  if (!id) return;
+  const n = idNum(id);
+  if (n == null) return err('Invalid file id');
+  if (m === 'GET') return bajaAdjunto(db, env, n);
+  if (m === 'DELETE') return borraAdjunto(db, env, n, user, rol);
+}
+
+async function rutaEventos({ db, m, rol }) {
+  if (m !== 'GET') return;
+  const { results } = await db.prepare(`SELECT e.*, COALESCE(u.usuario, e.usuario) AS quien FROM eventos e LEFT JOIN usuarios u ON u.email = e.usuario ORDER BY e.fecha DESC, e.id DESC LIMIT 300`).all();
+  return json(filtraEventos(results, rol));
+}
+
+async function rutaAjustes({ db, env, m, body, user, isAdmin }) {
+  if (!isAdmin) return err('Only the admin can see and change the settings', 403);
+  if (m === 'GET') return json({ ...(await leeAjustes(db)), reglas_prioridad: await leeReglas(db), r2: !!env.ADJUNTOS, ia: proveedorIA(env),
+    api_token: !!(await db.prepare(`SELECT 1 FROM ajustes WHERE clave = 'api_token_hash'`).first()) });
+  if (m === 'PUT') return guardaAjustes(db, body, user);
+}
+
+async function rutaInvitaciones({ db, m, body, user, isAdmin }) {
+  if (m !== 'POST') return;
+  if (!isAdmin) return err('Only the admin can invite people', 403);
+  const token = nuevoToken().slice(0, 32);
+  const r = ROLES.includes(body.rol) ? body.rol : 'builder';
+  await db.prepare(`INSERT INTO invitaciones (token, rol, creado_por, expira) VALUES (?, ?, ?, datetime('now', '+7 days'))`).bind(token, r, user).run();
+  await log(db, 'usuario', user, 'invitacion', `Invite link created (role ${r})`, user);
+  return json({ token, expira_dias: 7 }, 201);
+}
+
+const RUTAS = {
+  preferencias: rutaPreferencias,
+  catalogos: async ({ db, m, rol }) => (m === 'GET' ? json(await catalogos(db, rol)) : undefined),
+  demandas: rutaDemandas,
+  lineas: rutaLineas,
+  avisos: rutaAvisos,
+  token: rutaToken,
+  adjuntos: rutaAdjuntos,
+  ia: ({ db, env, m, id, body, user }) => rutaIA(db, env, m, id, body, user),
+  eventos: rutaEventos,
+  ajustes: rutaAjustes,
+  usuarios: ({ db, m, id, sub, body, user, isAdmin }) => (isAdmin ? gestionUsuarios(db, m, id, sub, body, user) : err('Only the admin can manage users', 403)),
+  invitaciones: rutaInvitaciones,
+  // Usuarios con cuenta, para enlazarlos con su ficha de persona
+  'personas-app': async ({ db, m }) => (m === 'GET' ? json((await db.prepare('SELECT email, usuario, nombre, rol FROM usuarios ORDER BY usuario').all()).results) : undefined),
+  backup: ({ db, m, isAdmin }) => (m !== 'GET' ? undefined : isAdmin ? backup(db) : err('Only the admin can download a backup', 403)),
+};
+
+// Rutas con sesión: perfil y contraseña siempre; el resto solo con la contraseña inicial ya cambiada
+async function rutaPrivada(cuenta, { db, env, url, m, res, id, sub, body }) {
+  const user = cuenta.email;
+  const rol = ROLES.includes(cuenta.rol) ? cuenta.rol : 'builder';
+  const isAdmin = rol === 'admin';
+  let prefs = {};
+  try { prefs = JSON.parse(cuenta.preferencias || '{}') || {}; } catch { /* preferencias corruptas: se empieza de cero */ }
+  if (res === 'me') return json({ email: user, usuario: cuenta.usuario, nombre: cuenta.nombre, rol, admin: isAdmin, debe_cambiar: !!cuenta.debe_cambiar, preferencias: prefs,
+    permisos: Object.fromEntries(Object.keys(PERMISOS).map((k) => [k, puede(rol, k)])) });
+  if (res === 'password' && m === 'POST') return cambiarPassword(db, cuenta, body);
+  if (cuenta.debe_cambiar) return err('You must change your password before continuing', 403);
+  const r = Object.hasOwn(RUTAS, res) ? await RUTAS[res]({ db, env, url, m, id, sub, body, user, rol, isAdmin, prefs }) : undefined;
+  if (r) return r;
+  if (Object.hasOwn(MAESTROS, res) && ['POST', 'PUT'].includes(m)) return maestro(db, res, m, id, body, user, rol);
+  return err('Route not found', 404);
+}
+
 export async function onRequest({ request, env, params }) {
   const db = env.DB;
   if (!db) return err('Database not configured (DB binding)', 500);
@@ -763,123 +1045,19 @@ export async function onRequest({ request, env, params }) {
   const [res, id, sub] = (params.path || []).map(decodeURIComponent);
   const m = request.method;
   if (res === 'version') return json({ version: APP_VERSION });
-  await ensureSchema(db);
-  await asegurarAdmin(db, env);
-  const body = ['POST', 'PUT'].includes(m) ? await request.json().catch(() => ({})) : {};
-
-  if (res === 'login' && m === 'POST') return login(db, body);
-  if (res === 'invitacion' && m === 'GET') return json({ valida: !!(await db.prepare(`SELECT 1 FROM invitaciones WHERE token = ? AND usado_por IS NULL AND expira > datetime('now')`).bind(String(id || '')).first()) });
-  if (res === 'registro' && m === 'POST') return registro(db, body);
-  if (res === 'logout' && m === 'POST') {
-    const t = tokenCookie(request);
-    if (t) await db.prepare('DELETE FROM sesiones WHERE token = ?').bind(t).run();
-    return new Response('{"ok":true}', { headers: { 'content-type': 'application/json', 'set-cookie': cookieSesion('', 0) } });
-  }
-  const t = tokenCookie(request);
-  let cuenta = t ? await db.prepare(`SELECT u.* FROM sesiones s JOIN usuarios u ON u.email = s.email WHERE s.token = ? AND s.expira > datetime('now')`).bind(t).first() : null;
-  // Acceso por API (para dar de alta requests desde Claude): Authorization: Bearer <token generado por el admin en Settings>. Actúa con rol director.
-  const bearer = (request.headers.get('Authorization') || '').match(/^Bearer\s+([a-f0-9]{48})$/i)?.[1];
-  if (!cuenta && bearer) {
-    const h = await db.prepare(`SELECT valor FROM ajustes WHERE clave = 'api_token_hash'`).first();
-    if (h?.valor && h.valor === (await sha256(bearer.toLowerCase()))) cuenta = { email: 'api', usuario: 'api', nombre: 'API (Claude)', rol: 'director', debe_cambiar: 0, preferencias: '{}' };
-  }
-  if (!cuenta) return err('Not authenticated', 401);
-  const user = cuenta.email;
-  const rol = ROLES.includes(cuenta.rol) ? cuenta.rol : 'builder';
-  const isAdmin = rol === 'admin';
-  let prefs = {};
-  try { prefs = JSON.parse(cuenta.preferencias || '{}') || {}; } catch {}
-  if (res === 'me') return json({ email: user, usuario: cuenta.usuario, nombre: cuenta.nombre, rol, admin: isAdmin, debe_cambiar: !!cuenta.debe_cambiar, preferencias: prefs,
-    permisos: Object.fromEntries(Object.keys(PERMISOS).map((k) => [k, puede(rol, k)])) });
-  if (res === 'password' && m === 'POST') return cambiarPassword(db, cuenta, body);
-  if (cuenta.debe_cambiar) return err('You must change your password before continuing', 403);
-
   try {
-    if (res === 'preferencias' && m === 'PUT') {
-      const clave = String(body.clave || '');
-      if (!/^[a-zA-Z][\w.-]{0,40}$/.test(clave)) return err('Invalid preference key');
-      if (body.valor === null || body.valor === undefined) delete prefs[clave]; else prefs[clave] = body.valor;
-      const s = JSON.stringify(prefs);
-      if (s.length > 60000) return err('Too many preferences saved', 413);
-      await db.prepare('UPDATE usuarios SET preferencias = ? WHERE email = ?').bind(s, user).run();
-      return json({ ok: true });
-    }
-    if (res === 'catalogos' && m === 'GET') return json(await catalogos(db, rol));
-    if (res === 'demandas') {
-      if (m === 'GET' && !id) return listDemandas(db, url, rol);
-      if (m === 'POST' && !id) return createDemanda(db, body, user, rol);
-      if (m === 'POST' && sub === 'adjuntos') return subeAdjunto(db, env, Number(id), body, user);
-      if (m === 'GET') return getDemanda(db, Number(id), rol);
-      if (m === 'PUT') return updateDemanda(db, Number(id), body, user, rol);
-      if (m === 'DELETE') {
-        if (!isAdmin) return err('Only the admin can delete demands', 403);
-        const d = await db.prepare('SELECT titulo FROM demandas WHERE id = ?').bind(Number(id)).first();
-        if (!d) return err('Demand not found', 404);
-        const adj = (await db.prepare('SELECT clave_r2 FROM adjuntos WHERE demanda_id = ? AND clave_r2 IS NOT NULL').bind(Number(id)).all()).results;
-        if (env.ADJUNTOS) for (const a of adj) await env.ADJUNTOS.delete(a.clave_r2);
-        await db.batch(['demanda_agencias', 'demanda_personas', 'demanda_contactos', 'adjuntos', 'avisos'].map((tb) => db.prepare(`DELETE FROM ${tb} WHERE demanda_id = ?`).bind(Number(id)))
-          .concat(db.prepare('DELETE FROM demandas WHERE id = ?').bind(Number(id))));
-        await log(db, 'demanda', id, 'borrada', `“${d.titulo}”`, user);
-        return json({ ok: true });
-      }
-    }
-    if (res === 'lineas' && id && m === 'PUT') return estimaLinea(db, Number(id), body, user, rol);
-    if (res === 'avisos') {
-      if (m === 'GET') {
-        const avisos = (await db.prepare(`SELECT a.*, d.titulo FROM avisos a LEFT JOIN demandas d ON d.id = a.demanda_id WHERE a.email = ? ORDER BY a.fecha DESC, a.id DESC LIMIT 60`).bind(user).all()).results;
-        const pendientes = (await db.prepare(`SELECT dp.id, dp.demanda_id, dp.agencia_id, dp.funcion, d.titulo, d.prioridad, d.estado FROM demanda_personas dp JOIN personas p ON p.id = dp.persona_id
-          JOIN demandas d ON d.id = dp.demanda_id WHERE lower(p.email) = ? AND dp.estimado = 0 AND d.archivada = 0 AND d.estado <> 'done' ORDER BY d.creado`).bind(user).all()).results;
-        return json({ avisos, pendientes, sin_leer: avisos.filter((a) => !a.leido).length });
-      }
-      if (m === 'POST' && id === 'leer') { await db.prepare('UPDATE avisos SET leido = 1 WHERE email = ?').bind(user).run(); return json({ ok: true }); }
-    }
-    if (res === 'token' && isAdmin) {
-      if (m === 'POST') {
-        const tk = hex(crypto.getRandomValues(new Uint8Array(24)));
-        await db.prepare(`INSERT INTO ajustes (clave, valor) VALUES ('api_token_hash', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor`).bind(await sha256(tk)).run();
-        await log(db, 'ajustes', 'api_token', 'editada', 'New API token created (the previous one stops working)', user);
-        return json({ token: tk }, 201);
-      }
-      if (m === 'DELETE') { await db.prepare(`DELETE FROM ajustes WHERE clave = 'api_token_hash'`).run(); await log(db, 'ajustes', 'api_token', 'editada', 'API token revoked', user); return json({ ok: true }); }
-    }
-    if (res === 'adjuntos' && id) {
-      if (m === 'GET') return bajaAdjunto(db, env, Number(id));
-      if (m === 'DELETE') return borraAdjunto(db, env, Number(id), user);
-    }
-    if (MAESTROS[res] && ['POST', 'PUT'].includes(m)) return maestro(db, res, m, id, body, user, rol);
-    if (res === 'ia') return rutaIA(db, env, m, id, body, user);
-    if (res === 'eventos' && m === 'GET') {
-      const { results } = await db.prepare(`SELECT e.*, COALESCE(u.usuario, e.usuario) AS quien FROM eventos e LEFT JOIN usuarios u ON u.email = e.usuario ORDER BY e.fecha DESC, e.id DESC LIMIT 300`).all();
-      return json(results);
-    }
-    if (res === 'ajustes') {
-      if (!isAdmin) return err('Only the admin can see and change the settings', 403);
-      if (m === 'GET') return json({ ...(await leeAjustes(db)), reglas_prioridad: await leeReglas(db), r2: !!env.ADJUNTOS, ia: proveedorIA(env),
-        api_token: !!(await db.prepare(`SELECT 1 FROM ajustes WHERE clave = 'api_token_hash'`).first()) });
-      if (m === 'PUT') return guardaAjustes(db, body, user);
-    }
-    if (res === 'usuarios') {
-      if (!isAdmin) return err('Only the admin can manage users', 403);
-      return gestionUsuarios(db, m, id, sub, body, user);
-    }
-    if (res === 'invitaciones' && m === 'POST') {
-      if (!isAdmin) return err('Only the admin can invite people', 403);
-      const token = nuevoToken().slice(0, 32);
-      const r = ROLES.includes(body.rol) ? body.rol : 'builder';
-      await db.prepare(`INSERT INTO invitaciones (token, rol, creado_por, expira) VALUES (?, ?, ?, datetime('now', '+7 days'))`).bind(token, r, user).run();
-      await log(db, 'usuario', user, 'invitacion', `Invite link created (role ${r})`, user);
-      return json({ token, expira_dias: 7 }, 201);
-    }
-    if (res === 'personas-app' && m === 'GET') {
-      // Usuarios con cuenta, para enlazarlos con su ficha de persona
-      return json((await db.prepare('SELECT email, usuario, nombre, rol FROM usuarios ORDER BY usuario').all()).results);
-    }
-    if (res === 'backup' && m === 'GET') {
-      if (!isAdmin) return err('Only the admin can download a backup', 403);
-      return backup(db);
-    }
-    return err('Route not found', 404);
+    await ensureSchema(db);
+    await asegurarAdmin(db, env);
+    const body = ['POST', 'PUT'].includes(m) ? await request.json().catch(() => ({})) : {};
+    const publica = await rutaPublica(db, request, res, id, m, body);
+    if (publica) return publica;
+
+    const cuenta = await cuentaDe(db, request);
+    if (!cuenta) return err('Not authenticated', 401);
+    return await rutaPrivada(cuenta, { db, env, url, m, res, id, sub, body });
   } catch (e) {
-    return e.status ? err(e.message, e.status) : err(`Internal error: ${e.message}`, 500);
+    if (e.status) return err(e.message, e.status);
+    console.error('API', m, url.pathname, e);
+    return err('Internal error. Try again and, if it keeps happening, tell the admin', 500);
   }
 }

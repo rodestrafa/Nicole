@@ -1,10 +1,11 @@
 // Demandas: filtros, lista, Kanban, Gantt, capacidad, ficha y alta (también desde audio con IA).
-import { html, useState, useEffect, useMemo, useRef } from '/vendor/preact-htm.js';
+import { html, useState, useEffect, useRef } from '/vendor/preact-htm.js';
 import {
   api, toast, useAsync, ir, fecha, eur, dias, hoyISO, leeBase64, ESTADOS, estadoNombre, TIPOS, tipoNombre, PRIO_EN, ORDEN_PRIO,
-  BadgePrio, BadgeTipo, BadgeMadurez, ICONOS, rolNombre, sugierePrioridad,
+  BadgePrio, BadgeTipo, ICONOS, rolNombre, sugierePrioridad,
 } from './util.js';
 import { useDictado, vozSoportada } from './voz.js';
+import { sinT, pasa, isoD, aFecha, fechasLinea, cargaPersonas, cargaEquipo, resumenInicio, kpisInicio } from './calculos.js';
 
 // ---------- Filtros (compartidos por lista, Kanban y Gantt) y vistas favoritas ----------
 const FILTROS_VACIOS = { q: '', estado: '', tipo: '', sector: '', family: '', cliente: '', manager: '', prioridad: '', tecnologia: '', agencia: '', persona: '', pais: '' };
@@ -19,7 +20,7 @@ export function useFiltros(pagina, me) {
     try { return { ...FILTROS_VACIOS, ...JSON.parse(sessionStorage[clave] || '{}') }; } catch { return { ...FILTROS_VACIOS }; }
   });
   useEffect(() => { const v = vistas.find((x) => x.id === vistaDeHash()); if (v) setF({ ...FILTROS_VACIOS, ...v.filtros }); }, [location.hash]);
-  useEffect(() => { try { sessionStorage[clave] = JSON.stringify(f); } catch {} }, [f]);
+  useEffect(() => { try { sessionStorage[clave] = JSON.stringify(f); } catch { /* sin almacenamiento de sesión: no se recuerda */ } }, [f]);
   return [f, setF];
 }
 async function guardaVistas(me, vistas) {
@@ -54,22 +55,6 @@ function VistasGuardadas({ me, pagina, f, setF, extra, onExtra }) {
       <button type="button" class="x" aria-label=${`Delete view ${v.nombre}`} onClick=${() => borrar(v)}>×</button></span>`)}
     <button type="button" class="link" onClick=${guardar}>+ Save current filters as a view</button>
   </div>`;
-}
-const sinT = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-export function pasa(d, f) {
-  if (f.estado && d.estado !== f.estado) return false;
-  if (f.tipo && d.tipo !== f.tipo) return false;
-  if (f.sector && d.sector !== f.sector) return false;
-  if (f.family && d.client_family !== f.family) return false;
-  if (f.cliente && String(d.cliente_id) !== f.cliente) return false;
-  if (f.manager && String(d.manager_id) !== f.manager) return false;
-  if (f.prioridad && d.prioridad !== f.prioridad) return false;
-  if (f.agencia && !d.agencias.includes(f.agencia)) return false;
-  if (f.persona && !d.personas.some((p) => String(p.persona_id) === f.persona)) return false;
-  if (f.pais && (d.pais || 'España') !== f.pais) return false;
-  if (f.tecnologia && !sinT(d.tecnologias).split(/\s*,\s*/).includes(sinT(f.tecnologia))) return false;
-  if (f.q && !sinT(`${d.titulo} ${d.descripcion} ${d.cliente} ${d.proyecto} ${d.tecnologias} ${d.sponsor} ${d.id}`).includes(sinT(f.q))) return false;
-  return true;
 }
 const unicos = (l) => [...new Set(l.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
 
@@ -106,7 +91,7 @@ function useDemandas(archivadas = false) {
   return useAsync(() => api(`demandas?archivadas=${archivadas ? 1 : 0}`), [archivadas]);
 }
 
-function Cabecera({ titulo, children, me, onNueva }) {
+function Cabecera({ titulo, children, onNueva }) {
   return html`<div class="row" style="margin-bottom:12px"><h1 style="margin:0">${titulo}</h1><span class="spacer"></span>${children}
     <button class="primary" onClick=${onNueva}>+ New request</button></div>`;
 }
@@ -193,21 +178,27 @@ export function Kanban({ me, cat, recargaCat }) {
     ${nueva && html`<${NuevaDemanda} me=${me} cat=${cat} recargaCat=${recargaCat} onClose=${() => setNueva(false)} onCreada=${(id) => { setNueva(false); reload(); ir(`#/demanda/${id}`); }} />`}`;
 }
 
+// Fechas, esfuerzo, coste, agencias y adjuntos de una tarjeta
+function DatosTarjeta({ d, me }) {
+  const vencida = d.fecha_fin && d.fecha_fin < hoyISO() && d.estado !== 'done';
+  return html`<div class="m" style="margin-top:4px">
+    ${d.fecha_fin && html`<span class=${vencida ? 'bad-t' : ''}>→ ${fecha(d.fecha_fin)}</span>`}
+    ${d.jornadas ? html`<span>${dias(d.jornadas)}</span>` : ''}
+    ${me.permisos.costes && d.coste?.total ? html`<span>${eur(d.coste.total)}</span>` : ''}
+    ${d.agencias.length ? html`<span class="badge gris" title="Agencies">${d.agencias.length} ag.</span>` : ''}
+    ${d.n_adjuntos ? html`<span class="small muted">📎${d.n_adjuntos}</span>` : ''}
+  </div>`;
+}
 function Tarjeta({ d, me, onMover }) {
+  const sinEstimar = d.estado === 'assigned' ? d.personas.filter((p) => !p.estimado).length : 0;
   return html`<div class=${`card p-${(d.prioridad || '').toLowerCase()} tc-${d.tipo}`} draggable="true"
       onDragStart=${(e) => { e.dataTransfer.setData('text/plain', String(d.id)); e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('levantada'); }}
       onDragEnd=${(e) => e.currentTarget.classList.remove('levantada')} onClick=${() => ir(`#/demanda/${d.id}`)}>
     <a class="t" href=${`#/demanda/${d.id}`} onClick=${(e) => e.stopPropagation()}>${d.titulo}</a>
     <div class="m"><${BadgeTipo} t=${d.tipo} />${['Crítica', 'Alta'].includes(d.prioridad) && html`<${BadgePrio} p=${d.prioridad} />`}${d.criticidad === 'Alta' && html`<span class="badge bad">Critical impact</span>`}</div>
     ${d.cliente && html`<div class="m cliente-m"><span>${d.cliente}</span>${d.proyecto && html`<span>· ${d.proyecto}</span>`}</div>`}
-    <div class="m" style="margin-top:4px">
-      ${d.fecha_fin && html`<span class=${d.fecha_fin < hoyISO() && d.estado !== 'done' ? 'bad-t' : ''}>→ ${fecha(d.fecha_fin)}</span>`}
-      ${d.jornadas ? html`<span>${dias(d.jornadas)}</span>` : ''}
-      ${me.permisos.costes && d.coste?.total ? html`<span>${eur(d.coste.total)}</span>` : ''}
-      ${d.agencias.length ? html`<span class="badge gris" title="Agencies">${d.agencias.length} ag.</span>` : ''}
-      ${d.n_adjuntos ? html`<span class="small muted">📎${d.n_adjuntos}</span>` : ''}
-    </div>
-    ${d.estado === 'assigned' && d.personas.some((p) => !p.estimado) && html`<div class="m"><span class="badge warn">${d.personas.filter((p) => !p.estimado).length} to estimate</span></div>`}
+    <${DatosTarjeta} d=${d} me=${me} />
+    ${sinEstimar > 0 && html`<div class="m"><span class="badge warn">${sinEstimar} to estimate</span></div>`}
     <div class="m" style="margin-top:6px"><${Equipo} d=${d} /><span class="spacer"></span>
       <select class="mover" aria-label=${`Move “${d.titulo}” to`} value="" onClick=${(e) => e.stopPropagation()} onChange=${(e) => { const v = e.target.value; e.target.value = ''; if (v) onMover(d.id, v); }}>
         <option value="">Move to…</option>${ESTADOS.filter(([k]) => k !== d.estado).map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select></div>
@@ -216,10 +207,6 @@ function Tarjeta({ d, me, onMover }) {
 
 // ---------- Gantt ----------
 const MES = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
-const isoD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const aFecha = (s) => new Date(`${s}T00:00:00`);
-// Fechas de una línea: las suyas o, si no tiene, las de la request
-const fechasLinea = (dp, d) => ({ a: dp.inicio || d.fecha_inicio, b: dp.fin || d.fecha_fin });
 function Escala({ meses, desde }) {
   const ini = MES(aFecha(desde));
   const fin = new Date(ini.getFullYear(), ini.getMonth() + meses, 1);
@@ -227,13 +214,19 @@ function Escala({ meses, desde }) {
   const columnas = Array.from({ length: meses }, (_, i) => new Date(ini.getFullYear(), ini.getMonth() + i, 1));
   return { ini, fin, pos, columnas, hoy: pos(hoyISO()), iniISO: isoD(ini), finISO: isoD(fin) };
 }
+// Fondo de una fila del Gantt: una celda por mes y la línea de hoy
+const Pista = ({ e }) => html`${e.columnas.map(() => html`<i></i>`)}${e.hoy > 0 && e.hoy < 100 && html`<b class="g-hoy" style=${`left:${e.hoy}%`}></b>`}`;
+// Si la barra cae fuera de la ventana, un aviso de cuándo acabó o empieza
+function FueraDeVentana({ e, ini, fin }) {
+  return html`<span class="g-fuera small muted">${fin < e.iniISO ? `← ended ${fecha(fin)}` : `starts ${fecha(ini)} →`}</span>`;
+}
 function Barra({ e, a, b, d, texto, titulo }) {
-  const fuera = (b || a) < e.iniISO || (a || b) >= e.finISO;
-  const x = e.pos(a || b), w = Math.max(e.pos(b || a) - x, 0.8);
-  return html`<div class="g-pista">${e.columnas.map(() => html`<i></i>`)}
-    ${e.hoy > 0 && e.hoy < 100 && html`<b class="g-hoy" style=${`left:${e.hoy}%`}></b>`}
-    ${!fuera && html`<a class=${`g-barra tc-${d.tipo}${d.estado === 'done' ? ' hecha' : ''}${!a || !b ? ' punto' : ''}`} href=${`#/demanda/${d.id}`} style=${`left:${x}%;width:${w}%`} title=${titulo}><span>${texto}</span></a>`}
-    ${fuera && html`<span class="g-fuera small muted">${(b || a) < e.iniISO ? `← ended ${fecha(b || a)}` : `starts ${fecha(a || b)} →`}</span>`}
+  const ini = a || b, fin = b || a;
+  if (fin < e.iniISO || ini >= e.finISO) return html`<div class="g-pista"><${Pista} e=${e} /><${FueraDeVentana} e=${e} ini=${ini} fin=${fin} /></div>`;
+  const x = e.pos(ini), w = Math.max(e.pos(fin) - x, 0.8);
+  const clase = ['g-barra', `tc-${d.tipo}`, d.estado === 'done' && 'hecha', (!a || !b) && 'punto'].filter(Boolean).join(' ');
+  return html`<div class="g-pista"><${Pista} e=${e} />
+    <a class=${clase} href=${`#/demanda/${d.id}`} style=${`left:${x}%;width:${w}%`} title=${titulo}><span>${texto}</span></a>
   </div>`;
 }
 export function Gantt({ me, cat, recargaCat }) {
@@ -244,7 +237,7 @@ export function Gantt({ me, cat, recargaCat }) {
   const [meses, setMeses] = useState(6);
   const [desde, setDesde] = useState(() => { const h = new Date(); return isoD(new Date(h.getFullYear(), h.getMonth() - 1, 1)); });
   const [nueva, setNueva] = useState(false);
-  useEffect(() => { try { sessionStorage.ganttModoNicole = modo; } catch {} }, [modo]);
+  useEffect(() => { try { sessionStorage.ganttModoNicole = modo; } catch { /* sin almacenamiento de sesión: no se recuerda */ } }, [modo]);
   if (error) return html`<div class="panel">Error: ${error.message}</div>`;
   const todas = (data || []).filter((d) => pasa(d, f) && (vista === 'todas' || d.estado !== 'done'));
   const e = Escala({ meses, desde });
@@ -263,7 +256,7 @@ export function Gantt({ me, cat, recargaCat }) {
         const libre = suyas.filter((x) => x.d.estado !== 'done').map((x) => x.b || x.a).sort().pop();
         return html`<div class="g-grupo"><div class="g-fila g-persona"><div class="g-lbl"><b>${p.nombre}</b>
             <span class="small muted">${suyas.length ? `${suyas.length} line${suyas.length === 1 ? '' : 's'} · ${libre && libre >= hoyISO() ? `busy until ${fecha(libre)}` : 'free now'}` : 'nothing planned'}</span></div>
-            <div class="g-pista">${e.columnas.map(() => html`<i></i>`)}${e.hoy > 0 && e.hoy < 100 && html`<b class="g-hoy" style=${`left:${e.hoy}%`}></b>`}</div></div>
+            <div class="g-pista"><${Pista} e=${e} /></div></div>
           ${suyas.map(({ dp, d, a, b }) => html`<div class="g-fila" key=${dp.id}>
             <div class="g-lbl sub"><a href=${`#/demanda/${d.id}`}>${d.titulo}</a><span class="small muted">${[dp.agencia_id && cat.agencias.find((x) => x.id === dp.agencia_id)?.nombre, d.cliente, estadoNombre(d.estado)].filter(Boolean).join(' · ')}</span></div>
             <${Barra} e=${e} a=${a} b=${b} d=${d} texto=${dp.jornadas ? dias(dp.jornadas) : !dp.estimado ? 'to estimate' : ''}
@@ -304,35 +297,6 @@ export function Gantt({ me, cat, recargaCat }) {
 }
 
 // ---------- Capacidad ----------
-// Carga mensual de cada persona = Σ dedicación × (días laborables de la demanda en ese mes / días laborables del mes).
-// Dedicación: la indicada en la demanda o, si no, jornadas / días laborables de la demanda. Cuentan las demandas no Done.
-const laborables = (a, b) => { let n = 0; for (let d = new Date(a); d <= b; d.setDate(d.getDate() + 1)) if (d.getDay() % 6) n++; return n; };
-export function cargaPersonas(demandas, personas, meses) {
-  const out = {};
-  for (const p of personas) out[p.id] = meses.map(() => ({ pct: 0, demandas: [] }));
-  const sinPlan = {};
-  for (const d of demandas) {
-    if (d.estado === 'done') continue;
-    for (const dp of d.personas) {
-      if (!out[dp.persona_id]) continue;
-      const fl = fechasLinea(dp, d);
-      if (!fl.a || !fl.b) { sinPlan[dp.persona_id] = (sinPlan[dp.persona_id] || 0) + (Number(dp.jornadas) || 0); continue; }
-      const a = aFecha(fl.a), b = aFecha(fl.b);
-      const totalLab = Math.max(1, laborables(a, b));
-      const ded = dp.dedicacion != null ? dp.dedicacion : dp.jornadas ? Math.min(100, (dp.jornadas / totalLab) * 100) : 0;
-      if (!ded) continue;
-      meses.forEach((m, i) => {
-        const mi = m, mf = new Date(m.getFullYear(), m.getMonth() + 1, 0);
-        const ia = a > mi ? a : mi, ib = b < mf ? b : mf;
-        if (ia > ib) return;
-        const pct = ded * (laborables(ia, ib) / Math.max(1, laborables(mi, mf)));
-        out[dp.persona_id][i].pct += pct;
-        out[dp.persona_id][i].demandas.push(`${d.titulo} (${Math.round(pct)}%)`);
-      });
-    }
-  }
-  return { out, sinPlan };
-}
 export function Capacidad({ me, cat }) {
   const { data, error } = useDemandas(false);
   const [n, setN] = useState(6);
@@ -341,10 +305,7 @@ export function Capacidad({ me, cat }) {
   const meses = Array.from({ length: n }, (_, i) => new Date(h.getFullYear(), h.getMonth() + i, 1));
   const personas = cat.personas.filter((p) => p.activo);
   const { out, sinPlan } = cargaPersonas(data || [], personas, meses);
-  const media = meses.map((_, i) => {
-    const cap = personas.reduce((s, p) => s + (p.capacidad || 0), 0);
-    return cap ? Math.round((personas.reduce((s, p) => s + Math.min(out[p.id][i].pct, 999), 0) / cap) * 100) : 0;
-  });
+  const media = meses.map((_, i) => cargaEquipo(personas, out, i) ?? 0);
   return html`
     <div class="row" style="margin-bottom:12px"><h1 style="margin:0">Capacity</h1><span class="spacer"></span>
       <select aria-label="Months" value=${n} onChange=${(e) => setN(Number(e.target.value))} style="width:auto">${[3, 6, 9, 12].map((x) => html`<option value=${x}>${x} months</option>`)}</select></div>
@@ -362,35 +323,66 @@ export function Capacidad({ me, cat }) {
 }
 
 // ---------- Cliente, proyecto y contactos (selects en cascada con alta rápida) ----------
-function CamposCliente({ v, set, cat, recargaCat, puedeMaestros, conCuenta = true }) {
-  const cli = cat.clientes.find((c) => c.id === Number(v.cliente_id));
+// Opciones de los selects en cascada: solo las activas, salvo la que ya está elegida
+function opcionesCliente(cat, v, sector, family) {
+  const id = (k) => Number(v[k]);
+  const enSector = (c) => !sector || c.sector === sector;
+  return {
+    families: unicos(cat.clientes.filter(enSector).map((c) => c.client_family)),
+    clientes: cat.clientes.filter((c) => (c.activo || c.id === id('cliente_id')) && enSector(c) && (!family || c.client_family === family)),
+    proyectos: cat.proyectos.filter((p) => p.cliente_id === id('cliente_id') && (p.activo || p.id === id('proyecto_id'))),
+    managers: cat.contactos.filter((c) => c.es_manager && (c.activo || c.id === id('manager_id'))),
+  };
+}
+const numSel = (e) => (e.target.value ? Number(e.target.value) : '');
+const conCodigo = (x) => `${x.nombre}${x.codigo ? ` · ${x.codigo}` : ''}`;
+const BotonAlta = ({ visible, onClick, children }) => visible && html`<button type="button" class="link" onClick=${onClick}>${children}</button>`;
+// Qué campos rellena cada alta rápida con el id creado
+const CAMPOS_ALTA = { cliente: (id) => ({ cliente_id: id, proyecto_id: '' }), proyecto: (id) => ({ proyecto_id: id }), manager: (id) => ({ manager_id: id }) };
+// Sector y family del filtro en cascada: empiezan con los del cliente elegido y le siguen si cambia
+function useSectorFamily(cli, clienteId) {
   const [sector, setSector] = useState(cli?.sector || '');
   const [family, setFamily] = useState(cli?.client_family || '');
-  useEffect(() => { if (cli) { setSector(cli.sector || ''); setFamily(cli.client_family || ''); } }, [v.cliente_id]);
+  useEffect(() => { if (cli) { setSector(cli.sector || ''); setFamily(cli.client_family || ''); } }, [clienteId]);
+  return { sector, setSector, family, setFamily };
+}
+function CamposCliente({ v, set, cat, recargaCat, puedeMaestros, conCuenta = true }) {
+  const cli = cat.clientes.find((c) => c.id === Number(v.cliente_id));
+  const { sector, setSector, family, setFamily } = useSectorFamily(cli, v.cliente_id);
   const [alta, setAlta] = useState(null);
-  const families = unicos(cat.clientes.filter((c) => !sector || c.sector === sector).map((c) => c.client_family));
-  const clientes = cat.clientes.filter((c) => (c.activo || c.id === Number(v.cliente_id)) && (!sector || c.sector === sector) && (!family || c.client_family === family));
-  const proyectos = cat.proyectos.filter((p) => p.cliente_id === Number(v.cliente_id) && (p.activo || p.id === Number(v.proyecto_id)));
-  const managers = cat.contactos.filter((c) => c.es_manager && (c.activo || c.id === Number(v.manager_id)));
-  async function creado(tipo, id) { await recargaCat(); if (tipo === 'cliente') set({ cliente_id: id, proyecto_id: '' }); if (tipo === 'proyecto') set({ proyecto_id: id }); if (tipo === 'manager') set({ manager_id: id }); setAlta(null); }
+  const o = opcionesCliente(cat, v, sector, family);
+  async function creado(tipo, id) {
+    await recargaCat();
+    if (CAMPOS_ALTA[tipo]) set(CAMPOS_ALTA[tipo](id));
+    setAlta(null);
+  }
+  function eligeProyecto(e) {
+    const p = cat.proyectos.find((x) => x.id === Number(e.target.value));
+    // Si el proyecto tiene cuenta de cargo y la request aún no, se copia
+    set({ proyecto_id: numSel(e), ...(p?.cuenta_cargo && !v.cuenta_cargo ? { cuenta_cargo: p.cuenta_cargo } : {}) });
+  }
   return html`<div class="grid">
-    <label class="f"><span>Sector</span><select value=${sector} onChange=${(e) => { setSector(e.target.value); setFamily(''); }}><option value="">All sectors</option>${cat.sectores.map((s) => html`<option value=${s}>${s}</option>`)}</select></label>
-    <label class="f"><span>Client family</span><select value=${family} onChange=${(e) => setFamily(e.target.value)}><option value="">All families</option>${families.map((s) => html`<option value=${s}>${s}</option>`)}</select></label>
-    <label class="f"><span>Client / account</span><select value=${v.cliente_id || ''} onChange=${(e) => set({ cliente_id: e.target.value ? Number(e.target.value) : '', proyecto_id: '' })}>
-      <option value="">—</option>${clientes.map((c) => html`<option value=${c.id}>${c.nombre}${c.codigo ? ` · ${c.codigo}` : ''}</option>`)}</select>
-      ${puedeMaestros && html`<button type="button" class="link" onClick=${() => setAlta('cliente')}>+ New client</button>`}</label>
-    <label class="f"><span>Country</span><select value=${v.pais || ''} onChange=${(e) => set({ pais: e.target.value })}>
-      <option value="">${cli?.pais ? `${cli.pais} (client's)` : '—'}</option>${cat.paises.map((p) => html`<option value=${p}>${p}</option>`)}</select></label>
-    <label class="f"><span>Project</span><select value=${v.proyecto_id || ''} disabled=${!v.cliente_id} onChange=${(e) => { const p = cat.proyectos.find((x) => x.id === Number(e.target.value)); set({ proyecto_id: e.target.value ? Number(e.target.value) : '', ...(p?.cuenta_cargo && !v.cuenta_cargo ? { cuenta_cargo: p.cuenta_cargo } : {}) }); }}>
-      <option value="">—</option>${proyectos.map((p) => html`<option value=${p.id}>${p.nombre}${p.codigo ? ` · ${p.codigo}` : ''}</option>`)}</select>
-      ${puedeMaestros && v.cliente_id && html`<button type="button" class="link" onClick=${() => setAlta('proyecto')}>+ New project in ${cli?.nombre || 'this client'}</button>`}</label>
+    <label class="f"><span>Sector</span><select value=${sector} onChange=${(e) => { setSector(e.target.value); setFamily(''); }}><option value="">All sectors</option>${cat.sectores.map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
+    <label class="f"><span>Client family</span><select value=${family} onChange=${(e) => setFamily(e.target.value)}><option value="">All families</option>${o.families.map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
+    <label class="f"><span>Client / account</span><select value=${v.cliente_id || ''} onChange=${(e) => set({ cliente_id: numSel(e), proyecto_id: '' })}>
+      <option value="">—</option>${o.clientes.map((c) => html`<option value=${c.id}>${conCodigo(c)}</option>`)}</select>
+      <${BotonAlta} visible=${puedeMaestros} onClick=${() => setAlta('cliente')}>+ New client<//></label>
+    <${CampoPais} v=${v} set=${set} cat=${cat} cli=${cli} />
+    <label class="f"><span>Project</span><select value=${v.proyecto_id || ''} disabled=${!v.cliente_id} onChange=${eligeProyecto}>
+      <option value="">—</option>${o.proyectos.map((x) => html`<option value=${x.id}>${conCodigo(x)}</option>`)}</select>
+      <${BotonAlta} visible=${puedeMaestros && v.cliente_id} onClick=${() => setAlta('proyecto')}>+ New project in ${cli?.nombre || 'this client'}<//></label>
     ${conCuenta && html`<label class="f"><span>Charge account</span><input value=${v.cuenta_cargo || ''} onInput=${(e) => set({ cuenta_cargo: e.target.value })} placeholder="If there is one" /></label>`}
-    <label class="f"><span>Responsible manager</span><select value=${v.manager_id || ''} onChange=${(e) => set({ manager_id: e.target.value ? Number(e.target.value) : '' })}>
-      <option value="">—</option>${managers.map((c) => html`<option value=${c.id}>${c.nombre}</option>`)}</select>
-      ${puedeMaestros && html`<button type="button" class="link" onClick=${() => setAlta('manager')}>+ New manager</button>`}</label>
+    <label class="f"><span>Responsible manager</span><select value=${v.manager_id || ''} onChange=${(e) => set({ manager_id: numSel(e) })}>
+      <option value="">—</option>${o.managers.map((c) => html`<option value=${c.id}>${c.nombre}</option>`)}</select>
+      <${BotonAlta} visible=${puedeMaestros} onClick=${() => setAlta('manager')}>+ New manager<//></label>
     <label class="f"><span>Sponsor</span><input value=${v.sponsor || ''} onInput=${(e) => set({ sponsor: e.target.value })} placeholder="Who asks for it at the client" /></label>
     ${alta && html`<${AltaRapida} tipo=${alta} cat=${cat} cliente=${cli} sector=${sector} family=${family} onClose=${() => setAlta(null)} onCreado=${creado} />`}
   </div>`;
+}
+// País de la request; vacío = el del cliente
+function CampoPais({ v, set, cat, cli }) {
+  return html`<label class="f"><span>Country</span><select value=${v.pais || ''} onChange=${(e) => set({ pais: e.target.value })}>
+    <option value="">${cli?.pais ? `${cli.pais} (client's)` : '—'}</option>${cat.paises.map((x) => html`<option value=${x}>${x}</option>`)}</select></label>`;
 }
 
 export function AltaRapida({ tipo, cat, cliente, sector, family, onClose, onCreado, area }) {
@@ -461,57 +453,114 @@ function SelectorContactos({ sel, onCambia, cat, etiqueta, puedeMaestros, area }
 // ---------- Líneas: quién hace qué agencia o trabajo, con su estimación ----------
 // Quien puede asignar edita todas las líneas y se guardan con la request. Cada persona asignada estima la suya con «Save my estimate».
 const LINEA_VACIA = { persona_id: '', agencia_id: '', funcion: '', jornadas: null, dedicacion: null, inicio: '', fin: '' };
+const aLinea = (p) => ({ id: p.id, persona_id: p.persona_id, agencia_id: p.agencia_id || '', funcion: p.funcion || '', jornadas: p.jornadas, dedicacion: p.dedicacion, inicio: p.inicio || '', fin: p.fin || '' });
+// Lo que estima la persona de una línea: si cambia respecto a lo guardado, puede guardar su estimación
+const firmaEstimacion = (x) => { const y = aLinea(x); return JSON.stringify([y.jornadas, y.dedicacion, y.inicio, y.fin, y.funcion]); };
+const numOVacio = (e) => (e.target.value === '' ? null : Number(e.target.value));
+
+function CeldaPersona({ p, cat, asignar, esMia, onCambia }) {
+  const per = cat.personas.find((x) => x.id === Number(p.persona_id));
+  const opciones = cat.personas.filter((x) => x.activo || x.id === Number(p.persona_id));
+  return html`<td>${asignar ? html`<select aria-label="Person" value=${p.persona_id || ''} onChange=${(e) => onCambia('persona_id', Number(e.target.value))}>
+      <option value="">—</option>${opciones.map((x) => html`<option value=${x.id}>${x.nombre}</option>`)}</select>`
+    : html`<b>${per?.nombre || p.nombre || '?'}</b>`}${esMia ? html`<div class="small ok-t">you</div>` : ''}</td>`;
+}
+function CeldaAgencia({ p, agencias, deLaRequest, asignar, onCambia }) {
+  return html`<td><select aria-label="Agency" value=${p.agencia_id || ''} disabled=${!asignar} onChange=${(e) => onCambia('agencia_id', e.target.value)}>
+    <option value="">General / other work</option>
+    ${agencias.filter((a) => deLaRequest.has(a.id)).map((a) => html`<option value=${a.id}>${a.nombre}</option>`)}
+    <optgroup label="Other agencies">${agencias.filter((a) => !deLaRequest.has(a.id)).map((a) => html`<option value=${a.id}>${a.nombre}</option>`)}</optgroup></select></td>`;
+}
+// Qué hacer, días, dedicación y fechas: editables por quien asigna o por la persona de la línea
+function CeldasEstimacion({ p, ed, onCambia }) {
+  return html`
+    <td><input aria-label="What to do" value=${p.funcion || ''} disabled=${!ed} onInput=${(e) => onCambia('funcion', e.target.value)} placeholder="e.g. build the coverage agency with the CoE" /></td>
+    <td><input aria-label="Days" type="number" min="0" step="0.5" style="width:76px" value=${p.jornadas ?? ''} disabled=${!ed} onInput=${(e) => onCambia('jornadas', numOVacio(e))} /></td>
+    <td><input aria-label="Dedication %" type="number" min="0" max="100" style="width:66px" value=${p.dedicacion ?? ''} disabled=${!ed} placeholder="auto" onInput=${(e) => onCambia('dedicacion', numOVacio(e))} /></td>
+    <td><input aria-label="Start" type="date" value=${p.inicio || ''} disabled=${!ed} onInput=${(e) => onCambia('inicio', e.target.value)} /></td>
+    <td><input aria-label="End" type="date" value=${p.fin || ''} disabled=${!ed} onInput=${(e) => onCambia('fin', e.target.value)} /></td>`;
+}
+function EstadoEstimacion({ p, orig, tocada, onGuardar }) {
+  const badge = !p.id ? html`<span class="badge gris">New</span>` : orig?.estimado ? html`<span class="badge ok">Estimated</span>` : html`<span class="badge warn">To estimate</span>`;
+  return html`<td>${badge}${tocada && html`<div><button type="button" class="primary small" onClick=${onGuardar}>Save my estimate</button></div>`}</td>`;
+}
+function CosteLinea({ lin, p }) {
+  if (lin?.coste) return html`<td class="small">${eur(lin.coste)}</td>`;
+  return html`<td class="small">${lin && !lin.tarifa && p.jornadas ? html`<span class="badge warn">no rate</span>` : '—'}</td>`;
+}
+function FilaLinea({ p, i, ctx }) {
+  const { cat, me, asignar, nueva, original, coste, mia, cambia, quita, estimaMia, agencias, deLaRequest } = ctx;
+  const esMia = mia(p);
+  const orig = original?.find((x) => x.id === p.id);
+  const tocada = !asignar && esMia && orig && firmaEstimacion(orig) !== firmaEstimacion(p);
+  const onCambia = (k, val) => cambia(i, k, val);
+  return html`<tr class=${esMia ? 'mia' : ''}>
+    <${CeldaPersona} p=${p} cat=${cat} asignar=${asignar} esMia=${esMia} onCambia=${onCambia} />
+    <${CeldaAgencia} p=${p} agencias=${agencias} deLaRequest=${deLaRequest} asignar=${asignar} onCambia=${onCambia} />
+    <${CeldasEstimacion} p=${p} ed=${asignar || (esMia && p.id)} onCambia=${onCambia} />
+    ${!nueva && html`<${EstadoEstimacion} p=${p} orig=${orig} tocada=${tocada} onGuardar=${() => estimaMia(p)} />`}
+    ${me.permisos.costes && !nueva && html`<${CosteLinea} lin=${coste?.lineas?.find((x) => x.id === p.id)} p=${p} />`}
+    <td>${asignar && html`<button type="button" class="ghost" aria-label="Remove line" onClick=${() => quita(i)}>×</button>`}</td></tr>`;
+}
+// Botones para añadir líneas: una vacía o una por cada agencia elegida que aún no tiene línea
+function AccionesLineas({ v, filas, set, cat, me }) {
+  const sinLinea = (v.agencias || []).filter((a) => !filas.some((p) => p.agencia_id === a));
+  return html`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+    <button type="button" onClick=${() => set({ personas: [...filas, { ...LINEA_VACIA }] })}>+ Add a line</button>
+    ${sinLinea.length > 0 && html`<button type="button" class="link"
+      onClick=${() => set({ personas: [...filas, ...sinLinea.map((a) => ({ ...LINEA_VACIA, agencia_id: a }))] })}>+ One line per selected agency</button>`}
+    ${!cat.personas.length && html`<span class="small muted">${me.admin ? html`Add your team in <a href="#/maestros/personas">Lists › Team</a>.` : 'The admin has not added the team yet.'}</span>`}</div>`;
+}
 function LineasDemanda({ v, set, cat, me, coste, original, onEstimada, nueva }) {
   const filas = v.personas || [];
   const asignar = me.permisos.asignar;
-  const mia = (p) => cat.personas.find((x) => x.id === Number(p.persona_id))?.email?.toLowerCase() === me.email;
-  const cambia = (i, k, val) => set({ personas: filas.map((p, j) => (j === i ? { ...p, [k]: val } : p)) });
-  const lin = (p) => coste?.lineas?.find((x) => x.id === p.id);
-  const agencias = cat.agencias.filter((a) => a.activo || filas.some((p) => p.agencia_id === a.id));
-  const deLaRequest = new Set(v.agencias || []);
   async function estimaMia(p) {
     try { await api(`lineas/${p.id}`, { method: 'PUT', body: { jornadas: p.jornadas, dedicacion: p.dedicacion, inicio: p.inicio, fin: p.fin, funcion: p.funcion } }); toast('Estimate saved'); onEstimada?.(); }
     catch (x) { toast(x.message, true); }
   }
+  const ctx = {
+    cat, me, asignar, nueva, original, coste, estimaMia,
+    mia: (p) => cat.personas.find((x) => x.id === Number(p.persona_id))?.email?.toLowerCase() === me.email,
+    cambia: (i, k, val) => set({ personas: filas.map((p, j) => (j === i ? { ...p, [k]: val } : p)) }),
+    quita: (i) => set({ personas: filas.filter((_, j) => j !== i) }),
+    agencias: cat.agencias.filter((a) => a.activo || filas.some((p) => p.agencia_id === a.id)),
+    deLaRequest: new Set(v.agencias || []),
+  };
+  const conCoste = me.permisos.costes && !nueva;
   return html`<div class="tabla-scroll">
-    <table class="t equipo-t"><thead><tr><th>Person</th><th>Agency / piece of work</th><th>What to do</th><th>Days</th><th>Ded. %</th><th>Start</th><th>End</th>${!nueva && html`<th>Estimate</th>`}${me.permisos.costes && !nueva && html`<th>Cost</th>`}<th></th></tr></thead>
-    <tbody>${filas.map((p, i) => {
-      const per = cat.personas.find((x) => x.id === Number(p.persona_id));
-      const ed = asignar || (mia(p) && p.id);
-      const orig = original?.find((x) => x.id === p.id);
-      const firma = (x) => { const y = aLinea(x); return JSON.stringify([y.jornadas, y.dedicacion, y.inicio, y.fin, y.funcion]); };
-      const tocada = !asignar && mia(p) && orig && firma(orig) !== firma(p);
-      return html`<tr class=${mia(p) ? 'mia' : ''}>
-      <td>${asignar ? html`<select aria-label="Person" value=${p.persona_id || ''} onChange=${(e) => cambia(i, 'persona_id', Number(e.target.value))}>
-          <option value="">—</option>${cat.personas.filter((x) => x.activo || x.id === Number(p.persona_id)).map((x) => html`<option value=${x.id}>${x.nombre}</option>`)}</select>`
-        : html`<b>${per?.nombre || p.nombre || '?'}</b>`}${mia(p) ? html`<div class="small ok-t">you</div>` : ''}</td>
-      <td><select aria-label="Agency" value=${p.agencia_id || ''} disabled=${!asignar} onChange=${(e) => cambia(i, 'agencia_id', e.target.value)}>
-        <option value="">General / other work</option>
-        ${agencias.filter((a) => deLaRequest.has(a.id)).map((a) => html`<option value=${a.id}>${a.nombre}</option>`)}
-        <optgroup label="Other agencies">${agencias.filter((a) => !deLaRequest.has(a.id)).map((a) => html`<option value=${a.id}>${a.nombre}</option>`)}</optgroup></select></td>
-      <td><input aria-label="What to do" value=${p.funcion || ''} disabled=${!ed} onInput=${(e) => cambia(i, 'funcion', e.target.value)} placeholder="e.g. build the coverage agency with the CoE" /></td>
-      <td><input aria-label="Days" type="number" min="0" step="0.5" style="width:76px" value=${p.jornadas ?? ''} disabled=${!ed} onInput=${(e) => cambia(i, 'jornadas', e.target.value === '' ? null : Number(e.target.value))} /></td>
-      <td><input aria-label="Dedication %" type="number" min="0" max="100" style="width:66px" value=${p.dedicacion ?? ''} disabled=${!ed} placeholder="auto" onInput=${(e) => cambia(i, 'dedicacion', e.target.value === '' ? null : Number(e.target.value))} /></td>
-      <td><input aria-label="Start" type="date" value=${p.inicio || ''} disabled=${!ed} onInput=${(e) => cambia(i, 'inicio', e.target.value)} /></td>
-      <td><input aria-label="End" type="date" value=${p.fin || ''} disabled=${!ed} onInput=${(e) => cambia(i, 'fin', e.target.value)} /></td>
-      ${!nueva && html`<td>${p.id && orig?.estimado ? html`<span class="badge ok">Estimated</span>` : p.id ? html`<span class="badge warn">To estimate</span>` : html`<span class="badge gris">New</span>`}
-        ${tocada && html`<div><button type="button" class="primary small" onClick=${() => estimaMia(p)}>Save my estimate</button></div>`}</td>`}
-      ${me.permisos.costes && !nueva && html`<td class="small">${lin(p)?.coste ? eur(lin(p).coste) : lin(p) && !lin(p).tarifa && p.jornadas ? html`<span class="badge warn">no rate</span>` : '—'}</td>`}
-      <td>${asignar && html`<button type="button" class="ghost" aria-label="Remove line" onClick=${() => set({ personas: filas.filter((_, j) => j !== i) })}>×</button>`}</td></tr>`; })}
+    <table class="t equipo-t"><thead><tr><th>Person</th><th>Agency / piece of work</th><th>What to do</th><th>Days</th><th>Ded. %</th><th>Start</th><th>End</th>${!nueva && html`<th>Estimate</th>`}${conCoste && html`<th>Cost</th>`}<th></th></tr></thead>
+    <tbody>${filas.map((p, i) => html`<${FilaLinea} p=${p} i=${i} ctx=${ctx} />`)}
       ${!filas.length && html`<tr><td colspan="10" class="muted small">Nobody assigned yet.${asignar ? ' Add a line per agency or piece of work and choose who does it.' : ''}</td></tr>`}</tbody></table>
-    ${asignar && html`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
-      <button type="button" onClick=${() => set({ personas: [...filas, { ...LINEA_VACIA }] })}>+ Add a line</button>
-      ${(v.agencias || []).filter((a) => !filas.some((p) => p.agencia_id === a)).length > 0 && html`<button type="button" class="link"
-        onClick=${() => set({ personas: [...filas, ...(v.agencias || []).filter((a) => !filas.some((p) => p.agencia_id === a)).map((a) => ({ ...LINEA_VACIA, agencia_id: a }))] })}>+ One line per selected agency</button>`}
-      ${!cat.personas.length && html`<span class="small muted">${me.admin ? html`Add your team in <a href="#/maestros/personas">Lists › Team</a>.` : 'The admin has not added the team yet.'}</span>`}</div>`}
+    ${asignar && html`<${AccionesLineas} v=${v} filas=${filas} set=${set} cat=${cat} me=${me} />`}
     ${!asignar && !nueva && html`<p class="small muted">Directors and PMs assign the lines. If a line is yours, fill in days and dates and press «Save my estimate».</p>`}
   </div>`;
 }
 
 // ---------- Ficha de una demanda ----------
-const aLinea = (p) => ({ id: p.id, persona_id: p.persona_id, agencia_id: p.agencia_id || '', funcion: p.funcion || '', jornadas: p.jornadas, dedicacion: p.dedicacion, inicio: p.inicio || '', fin: p.fin || '' });
 const aForm = (d) => ({ ...d, pais: d.pais_propio || '', personas: d.personas.map(aLinea),
   informar: d.informar.map((x) => x.id), otros: d.otros.map((x) => x.id) });
+// Campos calculados o de solo lectura que no se envían al guardar
+const NO_SE_GUARDAN = ['cliente', 'sector', 'client_family', 'pais_propio', 'cliente_pais', 'cliente_codigo', 'proyecto', 'manager', 'creado_por_usuario', 'n_adjuntos', 'agencias_n',
+  'coste', 'jornadas', 'adjuntos', 'eventos', 'id', 'creado', 'actualizado', 'creado_por'];
+// Cuerpo del PUT: sin lo calculado ni lo que el rol no puede cambiar (el servidor también lo comprueba)
+function cuerpoGuardado(v, permisos) {
+  const body = { ...v };
+  for (const k of NO_SE_GUARDAN) delete body[k];
+  if (!permisos.asignar) delete body.personas;
+  if (!permisos.priorizar) delete body.prioridad;
+  if (!permisos.costes) delete body.importe;
+  return body;
+}
+// Estado del formulario de la ficha frente a lo guardado
+function estadoFicha(data, v, me) {
+  const guardado = aForm(data);
+  const cambiado = JSON.stringify(guardado) !== JSON.stringify(v);
+  const editable = me.permisos.editar || data.personas.some((p) => String(p.email || '').toLowerCase() === me.email);
+  // Quien no asigna y solo ha tocado su línea la guarda con «Save my estimate», no con el botón general
+  const soloLineas = JSON.stringify({ ...guardado, personas: [] }) === JSON.stringify({ ...v, personas: [] });
+  const bloqueado = soloLineas && !me.permisos.asignar;
+  return { cambiado, editable, bloqueado };
+}
 export function Demanda({ id, me, cat, recargaCat }) {
   const { data, error, reload } = useAsync(() => api(`demandas/${id}`), [id]);
   const [v, setV] = useState(null);
@@ -520,22 +569,36 @@ export function Demanda({ id, me, cat, recargaCat }) {
   if (error) return html`<div class="panel"><h2>Cannot open this request</h2><p>${error.message}</p><a href="#/demandas">Back to requests</a></div>`;
   if (!v) return html`<p class="cargando">Loading…</p>`;
   const set = (o) => setV((x) => ({ ...x, ...o }));
-  const cambiado = JSON.stringify(aForm(data)) !== JSON.stringify(v);
-  const asignado = data.personas.some((p) => String(p.email || '').toLowerCase() === me.email);
-  const editable = me.permisos.editar || asignado;
-  const soloLineas = JSON.stringify({ ...aForm(data), personas: [] }) === JSON.stringify({ ...v, personas: [] });
+  const st = estadoFicha(data, v, me);
   async function guardar() {
     setBusy(true);
-    try {
-      const body = { ...v };
-      for (const k of ['cliente', 'sector', 'client_family', 'pais_propio', 'cliente_pais', 'cliente_codigo', 'proyecto', 'manager', 'creado_por_usuario', 'n_adjuntos', 'agencias_n', 'coste', 'jornadas', 'adjuntos', 'eventos', 'id', 'creado', 'actualizado', 'creado_por']) delete body[k];
-      if (!me.permisos.asignar) delete body.personas;
-      if (!me.permisos.priorizar) delete body.prioridad;
-      if (!me.permisos.costes) delete body.importe;
-      await api(`demandas/${id}`, { method: 'PUT', body }); toast('Saved'); await reload();
-    } catch (x) { toast(x.message, true); }
+    try { await api(`demandas/${id}`, { method: 'PUT', body: cuerpoGuardado(v, me.permisos) }); toast('Saved'); await reload(); } catch (x) { toast(x.message, true); }
     setBusy(false);
   }
+  const p = { data, v, set, me, cat, st, editable: st.editable };
+  return html`
+    <p class="small"><a href="#/demandas">← Requests</a> · <a href="#/kanban">Kanban</a> · <a href="#/gantt">Gantt</a></p>
+    <${CabeceraFicha} ...${p} id=${id} busy=${busy} guardar=${guardar} reload=${reload} />
+    <section class="panel"><h2>Who does what · estimate</h2>
+      <${LineasDemanda} v=${v} set=${set} cat=${cat} me=${me} coste=${data.coste} original=${data.personas} onEstimada=${reload} /></section>
+    <div class="cols2">
+      <div>
+        <${PanelRequest} ...${p} />
+        <${PanelClienteYPersonas} ...${p} recargaCat=${recargaCat} />
+        <section class="panel"><h2>Agencies to implement or show</h2>
+          <${SelectorAgencias} sel=${v.agencias} onCambia=${(l) => set({ agencias: l })} cat=${cat} disabled=${!st.editable} /></section>
+      </div>
+      <div>
+        <${PanelPlanificacion} ...${p} />
+        ${me.permisos.costes && html`<${PanelCoste} data=${data} me=${me} cambiado=${st.cambiado} />`}
+        <${Adjuntos} d=${data} cat=${cat} onCambio=${reload} />
+        <${PanelHistorial} eventos=${data.eventos} />
+      </div>
+    </div>
+    ${st.cambiado && !st.bloqueado && html`<div class="barra-guardar"><span>You have unsaved changes</span><button onClick=${() => setV(aForm(data))}>Discard</button><button class="primary" disabled=${busy} onClick=${guardar}>Save changes</button></div>`}`;
+}
+
+function CabeceraFicha({ id, data, v, set, me, st, busy, guardar, reload }) {
   async function archivar() {
     try { await api(`demandas/${id}`, { method: 'PUT', body: { archivada: data.archivada ? 0 : 1 } }); toast(data.archivada ? 'Unarchived' : 'Archived'); reload(); } catch (x) { toast(x.message, true); }
   }
@@ -543,70 +606,84 @@ export function Demanda({ id, me, cat, recargaCat }) {
     if (!confirm(`Delete “${data.titulo}” and its attachments? This cannot be undone.`)) return;
     try { await api(`demandas/${id}`, { method: 'DELETE' }); toast('Deleted'); ir('#/demandas'); } catch (x) { toast(x.message, true); }
   }
-  const estados = ESTADOS;
-  const c = data.coste;
-  const cli = cat.clientes.find((x) => x.id === Number(v.cliente_id));
-  const sugerida = sugierePrioridad(cli, v.pais, cat.reglas_prioridad);
-  return html`
-    <p class="small"><a href="#/demandas">← Requests</a> · <a href="#/kanban">Kanban</a> · <a href="#/gantt">Gantt</a></p>
-    <div class="row cab-demanda">
-      <h1 style="margin:0;flex:1;min-width:260px"><input class="titulo-in" aria-label="Title" value=${v.titulo} disabled=${!editable} onInput=${(e) => set({ titulo: e.target.value })} /></h1>
-      <select aria-label="Status" style="width:auto" value=${v.estado} disabled=${!editable} onChange=${(e) => set({ estado: e.target.value })}>${estados.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select>
+  const textoGuardar = busy ? 'Saving…' : st.cambiado ? 'Save changes' : 'Saved';
+  const notas = [data.archivada && ' · archived', !st.editable && ' · read only'].filter(Boolean).join('');
+  return html`<div class="row cab-demanda">
+      <h1 style="margin:0;flex:1;min-width:260px"><input class="titulo-in" aria-label="Title" value=${v.titulo} disabled=${!st.editable} onInput=${(e) => set({ titulo: e.target.value })} /></h1>
+      <select aria-label="Status" style="width:auto" value=${v.estado} disabled=${!st.editable} onChange=${(e) => set({ estado: e.target.value })}>${ESTADOS.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select>
       ${me.permisos.priorizar && html`<button onClick=${archivar} title="Discarded or finished requests go to the archive">${data.archivada ? 'Unarchive' : 'Discard / archive'}</button>`}
       ${me.admin && html`<button class="danger" onClick=${borrar}>Delete</button>`}
-      <button class="primary" disabled=${!cambiado || busy || !editable || (soloLineas && !me.permisos.asignar)} onClick=${guardar}>${busy ? 'Saving…' : cambiado ? 'Save changes' : 'Saved'}</button>
+      <button class="primary" disabled=${!st.cambiado || busy || !st.editable || st.bloqueado} onClick=${guardar}>${textoGuardar}</button>
     </div>
-    <p class="small muted">#${data.id} · created ${fecha(data.creado)} by ${data.creado_por_usuario || '—'} · updated ${fecha(data.actualizado)}${data.archivada ? ' · archived' : ''}${!editable ? ' · read only' : ''}</p>
-    <section class="panel"><h2>Who does what · estimate</h2>
-      <${LineasDemanda} v=${v} set=${set} cat=${cat} me=${me} coste=${c} original=${data.personas} onEstimada=${reload} /></section>
-    <div class="cols2">
-      <div>
-        <section class="panel"><h2>Request</h2><div class="grid">
-          <label class="f req"><span>Type</span><select value=${v.tipo} disabled=${!editable} onChange=${(e) => set({ tipo: e.target.value })}>${TIPOS.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select></label>
-          <label class="f"><span>Priority${!me.permisos.priorizar ? ' (directors)' : ''}</span><select value=${v.prioridad || ''} disabled=${!me.permisos.priorizar} onChange=${(e) => set({ prioridad: e.target.value })}>
-            ${cat.prioridades.map((p) => html`<option value=${p}>${PRIO_EN[p]}</option>`)}</select>
-            ${sugerida && sugerida !== v.prioridad && html`<span class="small muted">Rules suggest ${PRIO_EN[sugerida]}${me.permisos.priorizar ? html` · <button type="button" class="link" onClick=${() => set({ prioridad: sugerida })}>apply</button>` : ''}</span>`}</label>
-          <label class="f"><span>Criticality</span><select value=${v.criticidad || ''} disabled=${!editable} onChange=${(e) => set({ criticidad: e.target.value })}><option value="">—</option>${cat.criticidades.map((p) => html`<option value=${p}>${PRIO_EN[p]}</option>`)}</select></label>
-          <label class="f"><span>Technologies (comma-separated)</span><input list="l-tecs" value=${v.tecnologias || ''} disabled=${!editable} onInput=${(e) => set({ tecnologias: e.target.value })} placeholder="e.g. Playwright, GenAI, Tosca" />
-            <datalist id="l-tecs">${cat.tecnologias.map((t) => html`<option value=${t} />`)}</datalist></label>
-          <label class="f wide"><span>Description</span><textarea rows="5" value=${v.descripcion || ''} disabled=${!editable} onInput=${(e) => set({ descripcion: e.target.value })}></textarea></label>
-          <label class="f wide"><span>Expected benefit</span><textarea rows="2" value=${v.beneficio || ''} disabled=${!editable} onInput=${(e) => set({ beneficio: e.target.value })}></textarea></label>
-          <label class="f wide"><span>Notes</span><textarea rows="2" value=${v.notas || ''} disabled=${!editable} onInput=${(e) => set({ notas: e.target.value })}></textarea></label>
-        </div></section>
-        <section class="panel"><h2>Client and people</h2>
-          <${CamposCliente} v=${v} set=${set} cat=${cat} recargaCat=${recargaCat} puedeMaestros=${me.permisos.maestros && editable} />
-          <div class="grid" style="margin-top:14px">
-            <div class="wide"><div class="small muted" style="margin-bottom:4px">People to inform</div>
-              <${SelectorContactos} sel=${v.informar} onCambia=${(l) => set({ informar: l })} cat=${cat} etiqueta="people to inform" puedeMaestros=${me.permisos.maestros} /></div>
-            <div class="wide"><div class="small muted" style="margin-bottom:4px">Other contacts (sector, AS…)</div>
-              <${SelectorContactos} sel=${v.otros} onCambia=${(l) => set({ otros: l })} cat=${cat} etiqueta="other contacts" area="Sector" puedeMaestros=${me.permisos.maestros} /></div>
-          </div></section>
-        <section class="panel"><h2>Agencies to implement or show</h2>
-          <${SelectorAgencias} sel=${v.agencias} onCambia=${(l) => set({ agencias: l })} cat=${cat} disabled=${!editable} /></section>
-      </div>
-      <div>
-        <section class="panel"><h2>Planning</h2><div class="grid" style="grid-template-columns:1fr 1fr">
-          <label class="f"><span>Requested on</span><input type="date" value=${v.fecha_solicitud || ''} disabled=${!editable} onInput=${(e) => set({ fecha_solicitud: e.target.value })} /></label>
-          <span></span>
-          <label class="f"><span>Start</span><input type="date" value=${v.fecha_inicio || ''} disabled=${!editable} onInput=${(e) => set({ fecha_inicio: e.target.value })} /></label>
-          <label class="f"><span>End</span><input type="date" value=${v.fecha_fin || ''} disabled=${!editable} onInput=${(e) => set({ fecha_fin: e.target.value })} /></label>
-          <label class="f"><span>Overall estimate (days)</span><input type="number" min="0" step="0.5" value=${v.esfuerzo_estimado ?? ''} disabled=${!editable}
-            onInput=${(e) => set({ esfuerzo_estimado: e.target.value === '' ? null : Number(e.target.value) })} placeholder="If not split by person" /></label>
-          ${me.permisos.costes && html`<label class="f"><span>Opportunity value (€)</span><input type="number" min="0" value=${v.importe ?? ''} disabled=${!editable} onInput=${(e) => set({ importe: e.target.value === '' ? null : Number(e.target.value) })} /></label>`}
-        </div></section>
-        ${me.permisos.costes && html`<section class="panel coste-panel"><h2>Implementation cost</h2>
-          <div class="coste-n">${eur(c?.total)}</div>
-          <p class="small muted">${c?.jornadas ? `${dias(c.jornadas)} ${c.base === 'estimado' ? 'from the overall estimate × average rate' : 'from the team estimate × each rate'}` : 'Add people and days, or an overall estimate, to calculate it.'}
-            ${c?.faltan_tarifas ? html`<br /><span class="badge warn">Missing rates</span> ${me.admin ? html`set them in <a href="#/ajustes">Settings</a> or on each person` : 'ask the admin to set the rates'}.` : ''}</p>
-          ${cambiado && html`<p class="small warn-t">Save to recalculate.</p>`}
-          ${data.importe ? html`<p class="small">Opportunity value ${eur(data.importe)}</p>` : ''}</section>`}
-        <${Adjuntos} d=${data} cat=${cat} onCambio=${reload} />
-        <section class="panel"><h2>History</h2>${data.eventos.map((e) => html`<div class="evento"><b>${fecha(e.fecha)}</b> · ${e.usuario} · ${e.detalle || e.accion}</div>`)}
-          ${!data.eventos.length && html`<p class="small muted">No changes yet.</p>`}</section>
-      </div>
-    </div>
-    ${cambiado && !(soloLineas && !me.permisos.asignar) && html`<div class="barra-guardar"><span>You have unsaved changes</span><button onClick=${() => setV(aForm(data))}>Discard</button><button class="primary" disabled=${busy} onClick=${guardar}>Save changes</button></div>`}`;
+    <p class="small muted">#${data.id} · created ${fecha(data.creado)} by ${data.creado_por_usuario || '—'} · updated ${fecha(data.actualizado)}${notas}</p>`;
 }
+
+// Prioridad: la eligen los directores; las reglas por cliente sugieren una
+function CampoPrioridad({ v, set, me, cat }) {
+  const puede = me.permisos.priorizar;
+  const cli = cat.clientes.find((x) => x.id === Number(v.cliente_id));
+  const sugerida = sugierePrioridad(cli, v.pais, cat.reglas_prioridad);
+  return html`<label class="f"><span>Priority${!puede ? ' (directors)' : ''}</span><select value=${v.prioridad || ''} disabled=${!puede} onChange=${(e) => set({ prioridad: e.target.value })}>
+      ${cat.prioridades.map((x) => html`<option value=${x}>${PRIO_EN[x]}</option>`)}</select>
+    ${sugerida && sugerida !== v.prioridad && html`<span class="small muted">Rules suggest ${PRIO_EN[sugerida]}${puede ? html` · <button type="button" class="link" onClick=${() => set({ prioridad: sugerida })}>apply</button>` : ''}</span>`}</label>`;
+}
+// Campo de texto largo editable de la ficha
+const AreaTexto = ({ v, set, k, etiqueta, filas, editable }) => html`<label class="f wide"><span>${etiqueta}</span>
+  <textarea rows=${filas} value=${v[k] || ''} disabled=${!editable} onInput=${(e) => set({ [k]: e.target.value })}></textarea></label>`;
+
+function PanelRequest({ v, set, me, cat, editable }) {
+  return html`<section class="panel"><h2>Request</h2><div class="grid">
+    <label class="f req"><span>Type</span><select value=${v.tipo} disabled=${!editable} onChange=${(e) => set({ tipo: e.target.value })}>${TIPOS.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select></label>
+    <${CampoPrioridad} v=${v} set=${set} me=${me} cat=${cat} />
+    <label class="f"><span>Criticality</span><select value=${v.criticidad || ''} disabled=${!editable} onChange=${(e) => set({ criticidad: e.target.value })}><option value="">—</option>${cat.criticidades.map((x) => html`<option value=${x}>${PRIO_EN[x]}</option>`)}</select></label>
+    <label class="f"><span>Technologies (comma-separated)</span><input list="l-tecs" value=${v.tecnologias || ''} disabled=${!editable} onInput=${(e) => set({ tecnologias: e.target.value })} placeholder="e.g. Playwright, GenAI, Tosca" />
+      <datalist id="l-tecs">${cat.tecnologias.map((t) => html`<option value=${t} />`)}</datalist></label>
+    <${AreaTexto} v=${v} set=${set} k="descripcion" etiqueta="Description" filas="5" editable=${editable} />
+    <${AreaTexto} v=${v} set=${set} k="beneficio" etiqueta="Expected benefit" filas="2" editable=${editable} />
+    <${AreaTexto} v=${v} set=${set} k="notas" etiqueta="Notes" filas="2" editable=${editable} />
+  </div></section>`;
+}
+
+function PanelClienteYPersonas({ v, set, me, cat, editable, recargaCat }) {
+  return html`<section class="panel"><h2>Client and people</h2>
+    <${CamposCliente} v=${v} set=${set} cat=${cat} recargaCat=${recargaCat} puedeMaestros=${me.permisos.maestros && editable} />
+    <div class="grid" style="margin-top:14px">
+      <div class="wide"><div class="small muted" style="margin-bottom:4px">People to inform</div>
+        <${SelectorContactos} sel=${v.informar} onCambia=${(l) => set({ informar: l })} cat=${cat} etiqueta="people to inform" puedeMaestros=${me.permisos.maestros} /></div>
+      <div class="wide"><div class="small muted" style="margin-bottom:4px">Other contacts (sector, AS…)</div>
+        <${SelectorContactos} sel=${v.otros} onCambia=${(l) => set({ otros: l })} cat=${cat} etiqueta="other contacts" area="Sector" puedeMaestros=${me.permisos.maestros} /></div>
+    </div></section>`;
+}
+
+// Campo de fecha o número editable de la ficha
+const CampoFicha = ({ v, set, k, etiqueta, editable, tipo = 'date', extra = {} }) => html`<label class="f"><span>${etiqueta}</span>
+  <input type=${tipo} ...${extra} value=${v[k] ?? ''} disabled=${!editable} onInput=${(e) => set({ [k]: tipo === 'number' ? numOVacio(e) : e.target.value })} /></label>`;
+
+function PanelPlanificacion({ v, set, me, editable }) {
+  const c = { v, set, editable };
+  return html`<section class="panel"><h2>Planning</h2><div class="grid" style="grid-template-columns:1fr 1fr">
+    <${CampoFicha} ...${c} k="fecha_solicitud" etiqueta="Requested on" />
+    <span></span>
+    <${CampoFicha} ...${c} k="fecha_inicio" etiqueta="Start" />
+    <${CampoFicha} ...${c} k="fecha_fin" etiqueta="End" />
+    <${CampoFicha} ...${c} k="esfuerzo_estimado" etiqueta="Overall estimate (days)" tipo="number" extra=${{ min: 0, step: 0.5, placeholder: 'If not split by person' }} />
+    ${me.permisos.costes && html`<${CampoFicha} ...${c} k="importe" etiqueta="Opportunity value (€)" tipo="number" extra=${{ min: 0 }} />`}
+  </div></section>`;
+}
+
+function PanelCoste({ data, me, cambiado }) {
+  const c = data.coste;
+  const origen = c?.base === 'estimado' ? 'from the overall estimate × average rate' : 'from the team estimate × each rate';
+  return html`<section class="panel coste-panel"><h2>Implementation cost</h2>
+    <div class="coste-n">${eur(c?.total)}</div>
+    <p class="small muted">${c?.jornadas ? `${dias(c.jornadas)} ${origen}` : 'Add people and days, or an overall estimate, to calculate it.'}
+      ${c?.faltan_tarifas ? html`<br /><span class="badge warn">Missing rates</span> ${me.admin ? html`set them in <a href="#/ajustes">Settings</a> or on each person` : 'ask the admin to set the rates'}.` : ''}</p>
+    ${cambiado && html`<p class="small warn-t">Save to recalculate.</p>`}
+    ${data.importe ? html`<p class="small">Opportunity value ${eur(data.importe)}</p>` : ''}</section>`;
+}
+
+const PanelHistorial = ({ eventos }) => html`<section class="panel"><h2>History</h2>${eventos.map((e) => html`<div class="evento"><b>${fecha(e.fecha)}</b> · ${e.usuario} · ${e.detalle || e.accion}</div>`)}
+  ${!eventos.length && html`<p class="small muted">No changes yet.</p>`}</section>`;
 
 function Adjuntos({ d, cat, onCambio }) {
   const [tipo, setTipo] = useState('Presentación');
@@ -690,19 +767,16 @@ export function NuevaDemanda({ me, cat, recargaCat, onClose, onCreada, deAudio }
   </form></div>`;
 }
 
-function AsistenteIA({ onRelleno, abierto }) {
-  const [texto, setTexto] = useState('');
+// Grabación con el micrófono y transcripción en el servidor (Whisper); el texto se añade al del asistente
+function useAudioIA(onTexto) {
   const [busy, setBusy] = useState('');
-  const [ia, setIa] = useState(null);
   const [grabando, setGrabando] = useState(null);
   const rec = useRef(null);
-  useEffect(() => { api('ia/estado').then(setIa).catch(() => setIa({ texto: false, audio: false })); }, []);
-  useEffect(() => () => { try { rec.current?.stop(); } catch {} }, []);
-  const dict = useDictado((t) => setTexto((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${t}`));
+  useEffect(() => () => { try { rec.current?.stop(); } catch { /* la grabación ya estaba parada */ } }, []);
   async function transcribe(blob) {
     if (blob.size > 25 * 1024 * 1024) return toast('Audio too long: keep it under 25 MB (about 25 minutes)', true);
     setBusy('audio');
-    try { const r = await api('ia/transcribir', { method: 'POST', body: { audio: await leeBase64(blob) } }); setTexto((x) => [x, r.texto].filter(Boolean).join('\n\n')); toast('Audio transcribed: check it and press «Fill in with AI»'); }
+    try { const r = await api('ia/transcribir', { method: 'POST', body: { audio: await leeBase64(blob) } }); onTexto(r.texto); toast('Audio transcribed: check it and press «Fill in with AI»'); }
     catch (x) { toast(x.message, true); }
     setBusy('');
   }
@@ -716,28 +790,50 @@ function AsistenteIA({ onRelleno, abierto }) {
       rec.current = mr; mr.start(); setGrabando(Date.now());
     } catch { toast('Microphone access was blocked: allow it in the browser and try again', true); }
   }
+  return { busy, setBusy, grabando, graba, transcribe };
+}
+// Qué IA hay disponible, o por qué no
+function EstadoIA({ ia }) {
+  if (!ia) return '';
+  if (!ia.activa) return html`<p class="small aviso-ia">The admin has switched the AI assistant off. Fill in the form by hand.</p>`;
+  if (!ia.texto) return html`<p class="small aviso-ia">The AI is not available right now. Fill in the form by hand.</p>`;
+  const proveedor = ia.proveedor === 'cloudflare' ? 'Free AI from Cloudflare (open model; your data is not used for training).' : 'AI: Claude Haiku.';
+  return html`<p class="small muted">${proveedor}${ia.quedan != null ? ` ${ia.quedan} AI uses left today.` : ''}</p>`;
+}
+function BotonesAudio({ audio, sinAudio, dict }) {
+  const { busy, grabando, graba, transcribe } = audio;
+  const subir = (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) transcribe(f); };
+  return html`
+    ${typeof MediaRecorder !== 'undefined' && html`<button type="button" class=${grabando ? 'grabando' : ''} disabled=${busy || sinAudio} onClick=${graba}>${grabando ? '■ Stop and transcribe' : html`${ICONOS.mic} Record`}</button>`}
+    <label class=${`btn${sinAudio ? ' disabled' : ''}`} title="Upload a voice note or a meeting recording (mp3, m4a, wav, webm…; up to 25 MB)">
+      ${busy === 'audio' ? 'Transcribing…' : '⬆ Upload audio'}<input type="file" accept="audio/*,video/mp4,video/webm" hidden disabled=${busy || sinAudio} onChange=${subir} /></label>
+    ${vozSoportada && html`<button type="button" onClick=${() => (dict.escuchando ? dict.parar() : dict.iniciar('es-ES'))}>${dict.escuchando ? '■ Stop dictating' : 'Dictate'}</button>`}`;
+}
+const anade = (x, t, sep) => [x, t].filter(Boolean).join(sep);
+function AsistenteIA({ onRelleno, abierto }) {
+  const [texto, setTexto] = useState('');
+  const [ia, setIa] = useState(null);
+  useEffect(() => { api('ia/estado').then(setIa).catch(() => setIa({ texto: false, audio: false })); }, []);
+  const audio = useAudioIA((t) => setTexto((x) => anade(x, t, '\n\n')));
+  const dict = useDictado((t) => setTexto((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${t}`));
   async function rellenar() {
-    setBusy('ia');
+    audio.setBusy('ia');
     try { onRelleno(await api('ia/demanda', { method: 'POST', body: { texto } })); toast('Filled in by the AI: review it before creating'); }
     catch (x) { toast(x.message, true); }
-    setBusy('');
+    audio.setBusy('');
   }
+  const sinTexto = ia && !ia.texto;
   return html`<details class="asistente" open=${abierto !== false}>
     <summary>✦ Create it from audio or notes <span class="small muted">record a voice note, upload an audio, dictate or paste an email</span></summary>
-    ${ia && !ia.activa && html`<p class="small aviso-ia">The admin has switched the AI assistant off. Fill in the form by hand.</p>`}
-    ${ia && ia.activa && !ia.texto && html`<p class="small aviso-ia">The AI is not available right now. Fill in the form by hand.</p>`}
-    ${ia?.texto && html`<p class="small muted">${ia.proveedor === 'cloudflare' ? 'Free AI from Cloudflare (open model; your data is not used for training).' : 'AI: Claude Haiku.'}${ia.quedan != null ? ` ${ia.quedan} AI uses left today.` : ''}</p>`}
+    <${EstadoIA} ia=${ia} />
     <textarea rows="4" value=${texto} onInput=${(e) => setTexto(e.target.value)} aria-label="Text for the AI"
       placeholder="e.g. «Juan from BBVA Holding wants a PoC of the test data agency for GSD, start in January, about 30 days, Playwright and GenAI. Inform Sergio.»"></textarea>
     ${dict.provisional && html`<p class="small muted">… ${dict.provisional}</p>`}
     ${dict.error && html`<p class="small bad-t">${dict.error}</p>`}
     <div class="row" style="gap:6px;flex-wrap:wrap">
-      ${typeof MediaRecorder !== 'undefined' && html`<button type="button" class=${grabando ? 'grabando' : ''} disabled=${busy || (ia && !ia.audio)} onClick=${graba}>${grabando ? '■ Stop and transcribe' : html`${ICONOS.mic} Record`}</button>`}
-      <label class=${`btn${ia && !ia.audio ? ' disabled' : ''}`} title="Upload a voice note or a meeting recording (mp3, m4a, wav, webm…; up to 25 MB)">
-        ${busy === 'audio' ? 'Transcribing…' : '⬆ Upload audio'}<input type="file" accept="audio/*,video/mp4,video/webm" hidden disabled=${busy || (ia && !ia.audio)} onChange=${(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) transcribe(f); }} /></label>
-      ${vozSoportada && html`<button type="button" onClick=${() => (dict.escuchando ? dict.parar() : dict.iniciar('es-ES'))}>${dict.escuchando ? '■ Stop dictating' : 'Dictate'}</button>`}
+      <${BotonesAudio} audio=${audio} sinAudio=${ia && !ia.audio} dict=${dict} />
       <span class="spacer"></span>
-      <button type="button" class="primary" disabled=${!!busy || texto.trim().length < 20 || (ia && !ia.texto)} onClick=${rellenar}>${busy === 'ia' ? 'Thinking…' : '✦ Fill in with AI'}</button>
+      <button type="button" class="primary" disabled=${!!audio.busy || texto.trim().length < 20 || sinTexto} onClick=${rellenar}>${audio.busy === 'ia' ? 'Thinking…' : '✦ Fill in with AI'}</button>
     </div>
   </details>`;
 }
@@ -748,61 +844,61 @@ export function Inicio({ me, cat, recargaCat }) {
   const ev = useAsync(() => api('eventos'), []);
   const av = useAsync(() => api('avisos'), []);
   const [nueva, setNueva] = useState(null);
-  const nombre = me.nombre || me.usuario || me.email.split('@')[0];
-  const hoy = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const l = data || [];
-  const vivas = l.filter((d) => d.estado !== 'done');
-  const h = hoyISO();
-  const en30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
-  const acaban = vivas.filter((d) => d.fecha_fin && d.fecha_fin <= en30).sort((a, b) => a.fecha_fin.localeCompare(b.fecha_fin));
-  const nuevas = l.filter((d) => d.estado === 'new');
-  const porEstimar = l.filter((d) => d.estado === 'assigned');
-  const curso = l.filter((d) => d.estado === 'progress');
-  const coste = curso.reduce((s, d) => s + (d.coste?.total || 0), 0);
-  const mes = [new Date(new Date().getFullYear(), new Date().getMonth(), 1)];
-  const per = cat.personas.filter((p) => p.activo);
-  const { out } = cargaPersonas(l, per, mes);
-  const cap = per.reduce((s, p) => s + (p.capacidad || 0), 0);
-  const carga = cap ? Math.round(per.reduce((s, p) => s + out[p.id][0].pct, 0) / cap * 100) : null;
   const pend = av.data?.pendientes || [];
-  const kpis = [
-    ['Open requests', vivas.length, `${l.filter((d) => d.estado !== 'done' && d.tipo === 'poc').length} PoCs`, '#/demandas'],
-    ['New to assign', nuevas.length, me.permisos.asignar ? 'waiting for you to assign' : 'not assigned yet', '#/kanban', nuevas.length ? 'warn' : ''],
-    ['To estimate', porEstimar.length, pend.length ? `${pend.length} lines are yours` : 'assigned, pending estimate', '#/kanban', pend.length ? 'warn' : ''],
-    ['In progress', curso.length, me.permisos.costes && coste ? `${eur(coste)} estimated cost` : 'being built', '#/gantt', 'ok'],
-    ['Ending in 30 days', acaban.length, acaban.some((d) => d.fecha_fin < h) ? 'some are overdue' : 'by end date', '#/gantt', acaban.some((d) => d.fecha_fin < h) ? 'bad' : ''],
-    ...(carga != null ? [['Team load this month', `${carga}%`, `${per.length} people`, '#/capacidad', carga > 100 ? 'bad' : carga > 85 ? 'warn' : 'ok']] : []),
-  ];
-  const lista1 = me.permisos.asignar ? nuevas : [];
+  const r = resumenInicio(data || [], cat.personas, pend, hoyISO());
   return html`
-    <section class="home-hero" aria-labelledby="h-home">
-      <div class="hero-fondo" aria-hidden="true"><i class="orbe o1"></i><i class="orbe o2"></i><i class="orbe o3"></i><i class="rejilla"></i><i class="barrido"></i></div>
-      <div class="hero-txt">
-        <p class="hero-fecha">${hoy}</p>
-        <h1 id="h-home">Hello, <span class="grad">${nombre}</span></h1>
-        <p class="hero-sub">${!data ? 'Reading the innovation pipeline…' : `${vivas.length} open requests: ${curso.length} in progress, ${porEstimar.length} to estimate and ${nuevas.length} new.${pend.length ? ` You have ${pend.length} lines to estimate.` : ''}`}</p>
-        <div class="row hero-acc">
-          <button class="primary" onClick=${() => setNueva('form')}>+ New request</button>
-          <button onClick=${() => setNueva('audio')}>${ICONOS.mic} From audio</button>
-          <a class="btn" href="#/gantt">Gantt</a><a class="btn" href="#/kanban">Kanban</a>
-        </div>
-      </div>
-    </section>
-    <ul class="kpis">${kpis.map(([t, n, s, href, c], i) => html`<li class=${`kpi ${c || ''}`} style=${`--i:${i}`}><a href=${href}><span class="kpi-n">${n}</span><span class="kpi-t">${t}</span><span class="kpi-s">${s}</span></a></li>`)}</ul>
+    <${HeroInicio} me=${me} r=${r} cargado=${!!data} setNueva=${setNueva} />
+    <ul class="kpis">${kpisInicio(r, me.permisos, eur).map(([t, n, sub, href, c], i) => html`<li class=${`kpi ${c || ''}`} style=${`--i:${i}`}><a href=${href}><span class="kpi-n">${n}</span><span class="kpi-t">${t}</span><span class="kpi-s">${sub}</span></a></li>`)}</ul>
     <div class="home-cols">
-      <section class="panel home-panel"><h2>${ICONOS.campana} For you</h2>
-        <ul class="acciones">
-          ${pend.map((p, i) => html`<li style=${`--i:${i}`}><span class="badge warn">Estimate</span><a href=${`#/demanda/${p.demanda_id}`}>${p.titulo}</a><span class="small muted">${p.agencia_id ? cat.agencias.find((a) => a.id === p.agencia_id)?.nombre || '' : p.funcion || ''}</span></li>`)}
-          ${lista1.slice(0, 6).map((d, i) => html`<li style=${`--i:${i + pend.length}`}><span class="badge">Assign</span><a href=${`#/demanda/${d.id}`}>${d.titulo}</a><span class="small muted">${d.cliente || ''}</span></li>`)}
-          ${(av.data?.avisos || []).filter((a) => !a.leido).slice(0, 6).map((a, i) => html`<li style=${`--i:${i}`}><span class="badge gris">${fecha(a.fecha)}</span><a href=${`#/demanda/${a.demanda_id}`}>${a.texto}</a></li>`)}
-          ${!pend.length && !lista1.length && !(av.data?.avisos || []).some((a) => !a.leido) && html`<li class="small muted">Nothing pending for you.</li>`}</ul>
-        ${(av.data?.sin_leer || 0) > 0 && html`<button class="link small" onClick=${async () => { await api('avisos/leer', { method: 'POST' }); av.reload(); window.dispatchEvent(new Event('nicole-avisos')); }}>Mark alerts as read</button>`}</section>
-      <section class="panel home-panel"><h2>Ending soon</h2>
-        <ul class="acciones">${acaban.slice(0, 8).map((d, i) => html`<li style=${`--i:${i}`}><span class=${`small ${d.fecha_fin < h ? 'bad-t' : 'muted'}`}>${fecha(d.fecha_fin)}</span><a href=${`#/demanda/${d.id}`}>${d.titulo}</a><span class="small muted">${estadoNombre(d.estado)}</span></li>`)}
-          ${!acaban.length && html`<li class="small muted">Nothing ends in the next 30 days.</li>`}</ul></section>
-      <section class="panel home-panel"><h2>Latest activity</h2>
-        <ul class="actividad">${(ev.data || []).slice(0, 10).map((e, i) => html`<li style=${`--i:${i}`}><i class="punto"></i><span>${e.entidad === 'demanda' ? html`<a href=${`#/demanda/${e.entidad_id}`}>#${e.entidad_id}</a> ` : ''}${e.detalle || e.accion}</span><span class="spacer"></span><time class="small muted">${e.quien} · ${fecha(e.fecha)}</time></li>`)}
-          ${ev.data && !ev.data.length && html`<li class="small muted">No activity yet.</li>`}</ul></section>
+      <${ParaTi} pend=${pend} nuevas=${me.permisos.asignar ? r.nuevas : []} av=${av} cat=${cat} />
+      <${AcabanPronto} acaban=${r.acaban} />
+      <${Actividad} eventos=${ev.data} />
     </div>
     ${nueva && html`<${NuevaDemanda} me=${me} cat=${cat} recargaCat=${recargaCat} deAudio=${nueva === 'audio'} onClose=${() => setNueva(null)} onCreada=${(id) => { setNueva(null); ir(`#/demanda/${id}`); }} />`}`;
+}
+
+function HeroInicio({ me, r, cargado, setNueva }) {
+  const nombre = me.nombre || me.usuario || me.email.split('@')[0];
+  const hoy = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const resumen = `${r.vivas.length} open requests: ${r.curso.length} in progress, ${r.porEstimar.length} to estimate and ${r.nuevas.length} new.${r.pendientes ? ` You have ${r.pendientes} lines to estimate.` : ''}`;
+  return html`<section class="home-hero" aria-labelledby="h-home">
+    <div class="hero-fondo" aria-hidden="true"><i class="orbe o1"></i><i class="orbe o2"></i><i class="orbe o3"></i><i class="rejilla"></i><i class="barrido"></i></div>
+    <div class="hero-txt">
+      <p class="hero-fecha">${hoy}</p>
+      <h1 id="h-home">Hello, <span class="grad">${nombre}</span></h1>
+      <p class="hero-sub">${cargado ? resumen : 'Reading the innovation pipeline…'}</p>
+      <div class="row hero-acc">
+        <button class="primary" onClick=${() => setNueva('form')}>+ New request</button>
+        <button onClick=${() => setNueva('audio')}>${ICONOS.mic} From audio</button>
+        <a class="btn" href="#/gantt">Gantt</a><a class="btn" href="#/kanban">Kanban</a>
+      </div>
+    </div>
+  </section>`;
+}
+
+// Líneas que el usuario tiene que estimar, requests por asignar (si asigna) y avisos sin leer
+function ParaTi({ pend, nuevas, av, cat }) {
+  const avisos = (av.data?.avisos || []).filter((a) => !a.leido);
+  const nombreLinea = (p) => (p.agencia_id ? cat.agencias.find((a) => a.id === p.agencia_id)?.nombre || '' : p.funcion || '');
+  async function leer() { await api('avisos/leer', { method: 'POST' }); av.reload(); window.dispatchEvent(new Event('nicole-avisos')); }
+  return html`<section class="panel home-panel"><h2>${ICONOS.campana} For you</h2>
+    <ul class="acciones">
+      ${pend.map((p, i) => html`<li style=${`--i:${i}`}><span class="badge warn">Estimate</span><a href=${`#/demanda/${p.demanda_id}`}>${p.titulo}</a><span class="small muted">${nombreLinea(p)}</span></li>`)}
+      ${nuevas.slice(0, 6).map((d, i) => html`<li style=${`--i:${i + pend.length}`}><span class="badge">Assign</span><a href=${`#/demanda/${d.id}`}>${d.titulo}</a><span class="small muted">${d.cliente || ''}</span></li>`)}
+      ${avisos.slice(0, 6).map((a, i) => html`<li style=${`--i:${i}`}><span class="badge gris">${fecha(a.fecha)}</span><a href=${`#/demanda/${a.demanda_id}`}>${a.texto}</a></li>`)}
+      ${!pend.length && !nuevas.length && !avisos.length && html`<li class="small muted">Nothing pending for you.</li>`}</ul>
+    ${(av.data?.sin_leer || 0) > 0 && html`<button class="link small" onClick=${leer}>Mark alerts as read</button>`}</section>`;
+}
+
+function AcabanPronto({ acaban }) {
+  const h = hoyISO();
+  return html`<section class="panel home-panel"><h2>Ending soon</h2>
+    <ul class="acciones">${acaban.slice(0, 8).map((d, i) => html`<li style=${`--i:${i}`}><span class=${`small ${d.fecha_fin < h ? 'bad-t' : 'muted'}`}>${fecha(d.fecha_fin)}</span><a href=${`#/demanda/${d.id}`}>${d.titulo}</a><span class="small muted">${estadoNombre(d.estado)}</span></li>`)}
+      ${!acaban.length && html`<li class="small muted">Nothing ends in the next 30 days.</li>`}</ul></section>`;
+}
+
+function Actividad({ eventos }) {
+  return html`<section class="panel home-panel"><h2>Latest activity</h2>
+    <ul class="actividad">${(eventos || []).slice(0, 10).map((e, i) => html`<li style=${`--i:${i}`}><i class="punto"></i><span>${e.entidad === 'demanda' ? html`<a href=${`#/demanda/${e.entidad_id}`}>#${e.entidad_id}</a> ` : ''}${e.detalle || e.accion}</span><span class="spacer"></span><time class="small muted">${e.quien} · ${fecha(e.fecha)}</time></li>`)}
+      ${eventos && !eventos.length && html`<li class="small muted">No activity yet.</li>`}</ul></section>`;
 }
