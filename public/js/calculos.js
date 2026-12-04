@@ -3,6 +3,9 @@
 
 export const sinT = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
+// Requests que ocupan al equipo: ni terminadas ni aparcadas (Standby no consume capacidad hasta que se retome)
+export const ocupa = (d) => d.estado !== 'done' && d.estado !== 'standby';
+
 // ---------- Filtros de requests ----------
 // Filtros que comparan un valor de la request con el elegido
 const FILTRO_IGUAL = {
@@ -58,7 +61,7 @@ export function cargaPersonas(demandas, personas, meses) {
   const out = {};
   for (const p of personas) out[p.id] = meses.map(() => ({ pct: 0, demandas: [] }));
   const sinPlan = {};
-  for (const d of demandas.filter((x) => x.estado !== 'done')) {
+  for (const d of demandas.filter(ocupa)) {
     for (const dp of d.personas.filter((x) => out[x.persona_id])) {
       const fl = fechasLinea(dp, d);
       if (!fl.a || !fl.b) { sinPlan[dp.persona_id] = (sinPlan[dp.persona_id] || 0) + (Number(dp.jornadas) || 0); continue; }
@@ -75,12 +78,60 @@ export function cargaEquipo(personas, out, i) {
   return cap ? Math.round((personas.reduce((s, p) => s + Math.min(out[p.id][i].pct, 999), 0) / cap) * 100) : null;
 }
 
+// ---------- Weekly capacity ----------
+// Load of a person in a week = Σ line dedication × (working days of the line in that week / 5), in % of a full-time week.
+// Capacity of the week = person capacity × (5 − days off) / 5. Days off come from the absences ({ [persona_id]: { [day]: type } }).
+export const lunesDe = (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+export const semanasDesde = (lunes, n) => Array.from({ length: n }, (_, i) => new Date(lunes.getFullYear(), lunes.getMonth(), lunes.getDate() + 7 * i));
+export const diasLaborablesSemana = (lunes) => Array.from({ length: 5 }, (_, i) => isoD(new Date(lunes.getFullYear(), lunes.getMonth(), lunes.getDate() + i)));
+// ISO 8601 week number of the week that starts on `lunes`
+export function numeroSemana(lunes) {
+  const jueves = new Date(Date.UTC(lunes.getFullYear(), lunes.getMonth(), lunes.getDate() + 3));
+  const enero4 = new Date(Date.UTC(jueves.getUTCFullYear(), 0, 4));
+  return 1 + Math.round(((jueves - enero4) / 864e5 - 3 + ((enero4.getUTCDay() + 6) % 7)) / 7);
+}
+function celdaSemana(p, dias, aus) {
+  const tipos = dias.map((d) => aus?.[d]).filter(Boolean);
+  return { pct: 0, demandas: [], ausentes: tipos.length, tipos: [...new Set(tipos)], capacidad: (p.capacidad || 0) * ((5 - tipos.length) / 5), libre: 0 };
+}
+// % of a full-time week that a line takes in the week made of `dias` (0 when it does not touch it)
+function cargaLineaSemana(dp, fl, dias) {
+  const n = dias.filter((x) => x >= fl.a && x <= fl.b).length;
+  if (!n) return 0;
+  return (dedicacion(dp, Math.max(1, laborables(aFecha(fl.a), aFecha(fl.b)))) * n) / 5;
+}
+export function cargaSemanal(demandas, personas, semanas, ausencias = {}) {
+  const dias = semanas.map(diasLaborablesSemana);
+  const out = {};
+  const sinPlan = {};
+  for (const p of personas) out[p.id] = dias.map((d) => celdaSemana(p, d, ausencias[p.id]));
+  for (const d of demandas.filter(ocupa)) {
+    for (const dp of d.personas.filter((x) => out[x.persona_id])) {
+      const fl = fechasLinea(dp, d);
+      if (!fl.a || !fl.b) { sinPlan[dp.persona_id] = (sinPlan[dp.persona_id] || 0) + (Number(dp.jornadas) || 0); continue; }
+      dias.forEach((ds, i) => {
+        const pct = cargaLineaSemana(dp, fl, ds);
+        if (!pct) return;
+        out[dp.persona_id][i].pct += pct;
+        out[dp.persona_id][i].demandas.push(`${d.titulo} (${Math.round(pct)}%)`);
+      });
+    }
+  }
+  for (const celdas of Object.values(out)) for (const c of celdas) c.libre = Math.max(0, c.capacidad - c.pct);
+  return { out, sinPlan };
+}
+// Team load in week i, in % of the team capacity of that week (days off included); null when nobody has capacity
+export function cargaEquipoSemana(personas, out, i) {
+  const cap = personas.reduce((s, p) => s + out[p.id][i].capacidad, 0);
+  return cap ? Math.round((personas.reduce((s, p) => s + out[p.id][i].pct, 0) / cap) * 100) : null;
+}
+
 // ---------- Inicio ----------
 // Cifras de la portada a partir de las requests (sin archivar), el equipo y las líneas pendientes de estimar del usuario
 export function resumenInicio(l, personas, pendientes, hoy, ahora = new Date()) {
   const vivas = l.filter((d) => d.estado !== 'done');
   const en30 = new Date(ahora.getTime() + 30 * 864e5).toISOString().slice(0, 10);
-  const acaban = vivas.filter((d) => d.fecha_fin && d.fecha_fin <= en30).sort((a, b) => a.fecha_fin.localeCompare(b.fecha_fin));
+  const acaban = vivas.filter((d) => ocupa(d) && d.fecha_fin && d.fecha_fin <= en30).sort((a, b) => a.fecha_fin.localeCompare(b.fecha_fin));
   const curso = l.filter((d) => d.estado === 'progress');
   const per = personas.filter((p) => p.activo);
   const { out } = cargaPersonas(l, per, [new Date(ahora.getFullYear(), ahora.getMonth(), 1)]);

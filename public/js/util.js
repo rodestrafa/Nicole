@@ -48,7 +48,7 @@ export function eur(n) {
 export const dias = (n) => (n == null || n === '' ? '—' : `${Number(n).toLocaleString('en-GB', { maximumFractionDigits: 1 })} d`);
 
 // ---------- Etiquetas ----------
-export const ESTADOS = [['new', 'New'], ['assigned', 'Assigned · to estimate'], ['planned', 'Planned'], ['progress', 'In progress'], ['done', 'Done']];
+export const ESTADOS = [['new', 'New'], ['assigned', 'Assigned · to estimate'], ['planned', 'Planned'], ['progress', 'In progress'], ['standby', 'Standby'], ['done', 'Done']];
 export const estadoNombre = (e) => (ESTADOS.find((x) => x[0] === e) || [e, e])[1];
 export const TIPOS = [['poc', 'PoC'], ['implementacion', 'Implementation'], ['investigacion', 'Research'], ['demo', 'Demo'], ['ensenar_agencia', 'Agency showcase'],
   ['mejora', 'Improvement'], ['soporte', 'Team support'], ['formacion', 'Training'], ['asesoria', 'Adoption advisory'], ['charla', 'Talk'], ['boletin', 'Newsletter']];
@@ -97,6 +97,9 @@ export const ICONOS = {
   compartir: svg('<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.9l7.6-4.6M8.2 13.1l7.6 4.6"/>'),
   clip: svg('<path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7L14 4.5a3.3 3.3 0 0 1 4.7 4.7L10.2 17.7a1.7 1.7 0 0 1-2.4-2.4L15.5 7.6"/>'),
   campana: svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>'),
+  calendario: svg('<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="8.5" cy="14.5" r=".7"/><circle cx="12" cy="14.5" r=".7"/><circle cx="15.5" cy="14.5" r=".7"/>'),
+  skills: svg('<circle cx="12" cy="9" r="5"/><path d="M8.6 13.4L7 21l5-2.8 5 2.8-1.6-7.6"/>'),
+  perfil: svg('<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c0-4.1 3.4-7 7.5-7s7.5 2.9 7.5 7"/>'),
   estrella: svg('<path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>'),
   mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
 };

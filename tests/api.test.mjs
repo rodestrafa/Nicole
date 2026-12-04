@@ -100,6 +100,44 @@ test('crear, leer, listar y editar una request', async () => {
   assert.equal((await admin(`demandas/${ctx.dem}`)).data.titulo, 'PoC de prueba editada');
 });
 
+test('estado Standby: se aparca y se retoma', async () => {
+  assert.ok(ctx.cat.estados.includes('standby'));
+  const u = await admin(`demandas/${ctx.dem}`, { method: 'PUT', body: { estado: 'standby' } });
+  assert.equal(u.status, 200, JSON.stringify(u.data));
+  assert.equal((await admin(`demandas/${ctx.dem}`)).data.estado, 'standby');
+  assert.equal((await admin(`demandas/${ctx.dem}`, { method: 'PUT', body: { estado: 'new' } })).status, 200);
+});
+
+test('cliente y proyecto nuevos al crear una request: quedan guardados y no se duplican', async () => {
+  const nombre = `Orange Belgium ${Date.now()}`;
+  const r = await builder('demandas', { method: 'POST', body: { titulo: 'Accessibility en Orange Belgium', cliente_nuevo: { nombre, client_family: 'CEL Grupo ORANGE', sector: 'Telco & Media', pais: 'Benelux' }, proyecto_nuevo: 'App móvil' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const d = (await admin(`demandas/${r.data.id}`)).data;
+  assert.equal(d.cliente, nombre);
+  assert.equal(d.client_family, 'CEL Grupo ORANGE');
+  assert.equal(d.proyecto, 'App móvil');
+  const cat = (await admin('catalogos')).data;
+  const cli = cat.clientes.filter((c) => c.nombre === nombre);
+  assert.equal(cli.length, 1);
+  assert.equal(cli[0].origen, 'app');
+  assert.equal(d.prioridad, 'Baja', 'reglas por país (fuera de España)');
+  // Otra request con el mismo nombre (en otras mayúsculas) reutiliza el cliente y el proyecto
+  const r2 = await admin('demandas', { method: 'POST', body: { titulo: 'Segunda', cliente_nuevo: { nombre: nombre.toUpperCase() }, proyecto_nuevo: 'app MÓVIL' } });
+  const d2 = (await admin(`demandas/${r2.data.id}`)).data;
+  assert.equal(d2.cliente_id, d.cliente_id);
+  assert.equal(d2.proyecto_id, d.proyecto_id);
+  // Si ya viene un cliente elegido, el «nuevo» se ignora
+  const r3 = await admin('demandas', { method: 'POST', body: { titulo: 'Tercera', cliente_id: d.cliente_id, cliente_nuevo: { nombre: 'No debe crearse' } } });
+  assert.equal((await admin(`demandas/${r3.data.id}`)).data.cliente_id, d.cliente_id);
+  assert.ok(!(await admin('catalogos')).data.clientes.some((c) => c.nombre === 'No debe crearse'));
+  for (const id of [r.data.id, r2.data.id, r3.data.id]) await admin(`demandas/${id}`, { method: 'DELETE' });
+});
+
+test('IA de varias requests sin IA configurada: error claro, sin 500', async () => {
+  const r = await admin('ia/demandas', { method: 'POST', body: { texto: 'corto' } });
+  assert.ok([400, 429, 503].includes(r.status), `${r.status} ${JSON.stringify(r.data)}`);
+});
+
 test('validaciones de entrada', async () => {
   assert.equal((await admin('demandas', { method: 'POST', body: { tipo: 'poc' } })).status, 400);
   assert.equal((await admin('demandas', { method: 'POST', body: { titulo: 'x', tipo: 'nada' } })).status, 400);
@@ -139,6 +177,73 @@ test('un 403 por asignar personas no deja cambios a medias', async () => {
   const r = await builder(`demandas/${ctx.dem}`, { method: 'PUT', body: { titulo: 'No debería guardarse', personas: [] } });
   assert.equal(r.status, 403);
   assert.equal((await admin(`demandas/${ctx.dem}`)).data.titulo, 'PoC de prueba editada');
+});
+
+test('ausencias: cada persona las suya, el admin las de todos, y la baja solo la ve su dueño', async () => {
+  const dias = { '2027-03-01': 'baja', '2027-03-02': 'vacaciones', '2027-03-06': 'vacaciones' }; // el 6 es sábado: se ignora
+  const ok = await builder(`ausencias/${ctx.personaB}`, { method: 'PUT', body: { anio: 2027, dias } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(ok.data.dias, 2);
+  const otra = await admin('personas', { method: 'POST', body: { nombre: 'Persona Ajena', rol: 'builder' } });
+  assert.equal((await builder(`ausencias/${otra.data.id}`, { method: 'PUT', body: { anio: 2027, dias: {} } })).status, 403, 'no las de otra persona');
+  assert.equal((await admin(`ausencias/${otra.data.id}`, { method: 'PUT', body: { anio: 2027, dias: { '2027-03-03': 'permiso' } } })).status, 200, 'el admin sí');
+  assert.equal((await builder(`ausencias/${ctx.personaB}`, { method: 'PUT', body: { anio: 2027, dias: { '2027-03-01': 'inventado' } } })).status, 400);
+  assert.equal((await builder(`ausencias/${ctx.personaB}`, { method: 'PUT', body: { anio: 2027, dias: { '2026-03-02': 'baja' } } })).status, 400, 'fecha de otro año');
+  const mias = (await builder('ausencias?anio=2027')).data.filter((r) => r.persona_id === ctx.personaB);
+  assert.deepEqual(mias.map((r) => [r.dia, r.tipo]).sort(), [['2027-03-01', 'baja'], ['2027-03-02', 'vacaciones']]);
+  assert.equal((await admin('ausencias?anio=2027')).data.find((r) => r.dia === '2027-03-01').tipo, 'baja', 'el admin ve la baja');
+  // Un tercer usuario ve la baja como «otros»
+  const otro = cliente();
+  const email = `otro${Date.now()}@test.local`;
+  const alta = await admin('usuarios', { method: 'POST', body: { email, rol: 'builder' } });
+  assert.equal((await otro('login', { method: 'POST', body: { login: email, password: alta.data.temporal } })).status, 200);
+  assert.equal((await otro('password', { method: 'POST', body: { nueva: 'Otra-clave-3', usuario: `o${Date.now() % 1e6}` } })).status, 200);
+  const vistas = (await otro('ausencias?anio=2027')).data.filter((r) => r.persona_id === ctx.personaB);
+  assert.equal(vistas.find((r) => r.dia === '2027-03-01').tipo, 'otros', 'la baja se muestra como Other');
+  assert.equal(vistas.find((r) => r.dia === '2027-03-02').tipo, 'vacaciones');
+});
+
+test('skills: catálogo inicial, perfil propio, altas por nombre y solo el admin las desactiva', async () => {
+  const cat0 = (await builder('catalogos')).data;
+  assert.ok(cat0.skills.length >= 10, 'catálogo inicial');
+  const pw = cat0.skills.find((s) => s.nombre === 'Playwright');
+  assert.ok(pw);
+  ctx.skillPw = pw.id;
+  assert.equal((await builder(`perfil/${ctx.personaB}`, { method: 'PUT', body: { skills: [{ nombre: 'playwright', nivel: 3 }, { nombre: 'Skill nueva de prueba', nivel: 2 }] } })).status, 200);
+  const cat = (await builder('catalogos')).data;
+  assert.equal(cat.skills.filter((s) => s.nombre.toLowerCase() === 'playwright').length, 1, 'sin duplicados por mayúsculas');
+  assert.ok(cat.skills.some((s) => s.nombre === 'Skill nueva de prueba'), 'se crea la nueva');
+  assert.deepEqual(cat.persona_skills.filter((x) => x.persona_id === ctx.personaB).map((x) => [x.skill_id === pw.id, x.nivel]).sort(), [[false, 2], [true, 3]]);
+  assert.equal((await builder(`perfil/${ctx.personaB + 999}`, { method: 'PUT', body: { skills: [] } })).status, 404);
+  const ajena = cat.personas.find((p) => p.nombre === 'Persona Ajena');
+  assert.equal((await builder(`perfil/${ajena.id}`, { method: 'PUT', body: { skills: [] } })).status, 403);
+  const nueva = cat.skills.find((s) => s.nombre === 'Skill nueva de prueba');
+  assert.equal((await builder(`skills/${nueva.id}`, { method: 'PUT', body: { activo: 0 } })).status, 403);
+  assert.equal((await admin(`skills/${nueva.id}`, { method: 'PUT', body: { activo: 0 } })).status, 200);
+  assert.equal((await admin('catalogos')).data.skills.find((s) => s.id === nueva.id).activo, 0);
+});
+
+test('asignación automática: propone por skills y capacidad, solo la aplica quien asigna', async () => {
+  const r = await admin('demandas', { method: 'POST', body: { titulo: 'Pendiente de asignar', esfuerzo_estimado: 5, fecha_inicio: '2030-01-07', fecha_fin: '2030-02-01', skills: [ctx.skillPw] } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const id = r.data.id;
+  assert.deepEqual((await admin(`demandas/${id}`)).data.skills, [ctx.skillPw]);
+  assert.equal((await builder('autoasignar')).status, 403, 'un builder no asigna');
+  const prop = (await admin('autoasignar')).data.propuestas.find((p) => p.demanda_id === id);
+  assert.equal(prop.estado, 'asignable', JSON.stringify(prop));
+  assert.deepEqual(prop.lineas.map((l) => l.persona_id), [ctx.personaB]);
+  assert.equal((await admin(`demandas/${id}`)).data.estado, 'new', 'proponer no asigna');
+  assert.equal((await builder('autoasignar', { method: 'POST', body: { ids: [id] } })).status, 403);
+  const ap = await admin('autoasignar', { method: 'POST', body: { ids: [id, 999999] } });
+  assert.deepEqual(ap.data.aplicadas, [id]);
+  assert.deepEqual(ap.data.omitidas, [999999]);
+  const d = (await admin(`demandas/${id}`)).data;
+  assert.equal(d.estado, 'assigned');
+  assert.equal(d.personas[0].persona_id, ctx.personaB);
+  assert.match(d.personas[0].funcion, /Auto-assigned: Playwright/);
+  assert.ok((await builder('avisos')).data.pendientes.some((p) => p.demanda_id === id), 'la persona asignada tiene la línea por estimar');
+  assert.ok(!(await admin('autoasignar')).data.propuestas.some((p) => p.demanda_id === id), 'ya no está sin asignar');
+  assert.equal((await admin(`demandas/${id}`, { method: 'DELETE' })).status, 200);
 });
 
 test('adjuntos: subir, descargar y borrar con permisos', async () => {

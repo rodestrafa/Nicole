@@ -1,14 +1,17 @@
 // API de Nicole: demanda de innovación (PoCs, implementaciones, demos…). Un único router para Cloudflare Pages Functions.
 // Misma base que Charlize (login propio, sesiones, invitaciones, IA con Workers AI o Claude), con datos y base de datos propios.
-import { CLIENTES, AGENCIAS, EQUIPO, SECTORES, PAISES, REGLAS_PRIORIDAD, prioridadSugerida } from './_maestros.js';
+import { CLIENTES, AGENCIAS, EQUIPO, SECTORES, PAISES, REGLAS_PRIORIDAD, SKILLS_INICIALES, prioridadSugerida } from './_maestros.js';
+import { validaDias, TIPO_PRIVADO, TIPO_GENERICO } from '../../public/js/ausencias.js';
+import { proponeAsignaciones, lineasDePropuesta } from '../../public/js/asignacion.js';
+import { textoDocumento, MAX_DOCS } from './_documentos.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.4.0';
 
 // ---------- Catálogos ----------
 const ROLES = ['admin', 'principal_director', 'director', 'architect', 'pm', 'builder'];
 // New: la tiene el director, sin asignar · Assigned: asignada, pendiente de estimar · Planned: estimada y con fechas
-// In progress: en marcha · Done: terminada. Descartar = archivar.
-const ESTADOS = ['new', 'assigned', 'planned', 'progress', 'done'];
+// In progress: en marcha · Standby: aparcada, se retomará (no ocupa capacidad) · Done: terminada. Descartar = archivar.
+const ESTADOS = ['new', 'assigned', 'planned', 'progress', 'standby', 'done'];
 const TIPOS = ['poc', 'implementacion', 'investigacion', 'demo', 'ensenar_agencia', 'mejora', 'soporte', 'formacion', 'asesoria', 'charla', 'boletin'];
 const PRIORIDADES = ['Crítica', 'Alta', 'Media', 'Baja'];
 const CRITICIDADES = ['Alta', 'Media', 'Baja'];
@@ -96,7 +99,11 @@ CREATE TABLE IF NOT EXISTS eventos (id INTEGER PRIMARY KEY AUTOINCREMENT, entida
   fecha TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS idx_evt ON eventos(entidad, entidad_id);
 CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT);
-CREATE TABLE IF NOT EXISTS uso_ia (id INTEGER PRIMARY KEY AUTOINCREMENT, usuario TEXT NOT NULL, tipo TEXT NOT NULL, fecha TEXT NOT NULL DEFAULT (datetime('now')));`;
+CREATE TABLE IF NOT EXISTS uso_ia (id INTEGER PRIMARY KEY AUTOINCREMENT, usuario TEXT NOT NULL, tipo TEXT NOT NULL, fecha TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS skills (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL COLLATE NOCASE UNIQUE, activo INTEGER NOT NULL DEFAULT 1, creado TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS persona_skills (persona_id INTEGER NOT NULL, skill_id INTEGER NOT NULL, nivel INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (persona_id, skill_id));
+CREATE TABLE IF NOT EXISTS demanda_skills (demanda_id INTEGER NOT NULL, skill_id INTEGER NOT NULL, PRIMARY KEY (demanda_id, skill_id));
+CREATE TABLE IF NOT EXISTS ausencias (persona_id INTEGER NOT NULL, anio INTEGER NOT NULL, datos TEXT NOT NULL DEFAULT '{}', actualizado TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (persona_id, anio));`;
 
 let esquemaOk = false;
 async function ensureSchema(db) {
@@ -111,6 +118,9 @@ async function ensureSchema(db) {
   if (!(await db.prepare('SELECT 1 FROM personas LIMIT 1').first())) {
     // Sin UNIQUE en personas: el WHERE NOT EXISTS evita duplicar el equipo si dos peticiones arrancan a la vez
     await db.batch(EQUIPO.map(([n, r, f]) => db.prepare('INSERT INTO personas (nombre, rol, funcion) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM personas WHERE nombre = ?)').bind(n, r, f, n)));
+  }
+  if (!(await db.prepare('SELECT 1 FROM skills LIMIT 1').first())) {
+    await db.batch(SKILLS_INICIALES.map((n) => db.prepare('INSERT OR IGNORE INTO skills (nombre) VALUES (?)').bind(n)));
   }
   esquemaOk = true;
 }
@@ -152,18 +162,20 @@ async function guardaAjustes(db, body, user) {
 // ---------- Catálogos para la interfaz ----------
 async function catalogos(db, rol) {
   const q = (s) => db.prepare(s).all().then((r) => r.results);
-  const [clientes, proyectos, agencias, personas, contactos, tecs] = await Promise.all([
+  const [clientes, proyectos, agencias, personas, contactos, tecs, skills, personaSkills] = await Promise.all([
     q('SELECT id, nombre, codigo, sector, client_family, pais, activo, origen FROM clientes ORDER BY sector, client_family, nombre'),
     q('SELECT id, cliente_id, nombre, codigo, cuenta_cargo, activo FROM proyectos ORDER BY nombre'),
     q('SELECT id, nombre, dominio, madurez, resumen, activo FROM agencias ORDER BY dominio, nombre'),
     q(`SELECT id, nombre, email, rol, funcion, ${rol === 'admin' ? 'tarifa_dia,' : ''} capacidad, activo FROM personas ORDER BY nombre`),
     q('SELECT id, nombre, email, area, es_manager, activo FROM contactos ORDER BY nombre'),
     q(`SELECT tecnologias FROM demandas WHERE tecnologias IS NOT NULL AND tecnologias <> ''`),
+    q('SELECT id, nombre, activo FROM skills ORDER BY nombre'),
+    q('SELECT persona_id, skill_id, nivel FROM persona_skills'),
   ]);
   const tecnologias = [...new Set(tecs.flatMap((r) => r.tecnologias.split(',').map((t) => t.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b));
   const sectores = [...new Set([...SECTORES, ...clientes.map((c) => c.sector).filter(Boolean)])];
   const paises = [...new Set([...PAISES, ...clientes.map((c) => c.pais).filter(Boolean)])];
-  return { clientes, proyectos, agencias, personas, contactos, tecnologias, sectores, paises, reglas_prioridad: await leeReglas(db), roles: ROLES, estados: ESTADOS, tipos: TIPOS,
+  return { clientes, proyectos, agencias, personas, contactos, tecnologias, sectores, paises, skills, persona_skills: personaSkills, reglas_prioridad: await leeReglas(db), roles: ROLES, estados: ESTADOS, tipos: TIPOS,
     prioridades: PRIORIDADES, criticidades: CRITICIDADES, tipos_doc: TIPOS_DOC, areas_contacto: AREAS_CONTACTO, madurez: MADUREZ };
 }
 
@@ -197,14 +209,15 @@ const SQL_DEM = `SELECT d.*, c.nombre AS cliente, c.sector, c.client_family, c.p
 async function relaciones(db, ids) {
   // Solo enteros: la lista va dentro del SQL (D1 limita los parámetros por consulta y aquí puede haber cientos de ids)
   const limpios = ids.filter(Number.isInteger);
-  if (!limpios.length) return { ag: [], pe: [], co: [] };
+  if (!limpios.length) return { ag: [], pe: [], co: [], sk: [] };
   const lista = limpios.join(',');
-  const [ag, pe, co] = await Promise.all([
+  const [ag, pe, co, sk] = await Promise.all([
     db.prepare(`SELECT demanda_id, agencia_id FROM demanda_agencias WHERE demanda_id IN (${lista})`).all(),
     db.prepare(`SELECT dp.*, pe.nombre, pe.email, pe.rol, pe.tarifa_dia, pe.capacidad FROM demanda_personas dp JOIN personas pe ON pe.id = dp.persona_id WHERE dp.demanda_id IN (${lista}) ORDER BY dp.id`).all(),
     db.prepare(`SELECT dc.demanda_id, dc.contacto_id, dc.tipo, c.nombre, c.area FROM demanda_contactos dc JOIN contactos c ON c.id = dc.contacto_id WHERE dc.demanda_id IN (${lista})`).all(),
+    db.prepare(`SELECT demanda_id, skill_id FROM demanda_skills WHERE demanda_id IN (${lista})`).all(),
   ]);
-  return { ag: ag.results, pe: pe.results, co: co.results };
+  return { ag: ag.results, pe: pe.results, co: co.results, sk: sk.results };
 }
 
 function componeDemanda(d, rel, aj, verCostes) {
@@ -214,6 +227,7 @@ function componeDemanda(d, rel, aj, verCostes) {
     pais_propio: d.pais || null,
     pais: d.pais || d.cliente_pais || null,
     agencias: rel.ag.filter((x) => x.demanda_id === d.id).map((x) => x.agencia_id),
+    skills: rel.sk.filter((x) => x.demanda_id === d.id).map((x) => x.skill_id),
     personas: personas.map((p) => { const r = { ...p }; delete r.tarifa_dia; return r; }), // la tarifa no sale de la API
     informar: rel.co.filter((x) => x.demanda_id === d.id && x.tipo === 'informar').map((x) => ({ id: x.contacto_id, nombre: x.nombre, area: x.area })),
     otros: rel.co.filter((x) => x.demanda_id === d.id && x.tipo === 'otro').map((x) => ({ id: x.contacto_id, nombre: x.nombre, area: x.area })),
@@ -359,7 +373,17 @@ async function estimaLinea(db, lid, body, user, rol) {
   return json({ ok: true });
 }
 
-// Relaciones que llegan en el mismo PUT/POST: agencias, personas (estimación), personas a informar y otros contactos
+// Skills needed by the request (used by the automatic assignment). Returns the history text if they changed, else null.
+async function guardaSkillsDemanda(db, id, lista, actual) {
+  const ids = [...new Set(lista.map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
+  await db.batch([db.prepare('DELETE FROM demanda_skills WHERE demanda_id = ?').bind(id),
+    ...ids.map((s) => db.prepare('INSERT OR IGNORE INTO demanda_skills (demanda_id, skill_id) SELECT ?, id FROM skills WHERE id = ?').bind(id, s))]);
+  const antes = [...(actual?.skills || [])].sort((a, b) => a - b);
+  if (actual && antes.join() === ids.join()) return null;
+  const nombres = ids.length ? (await db.prepare(`SELECT nombre FROM skills WHERE id IN (${ids.join(',')}) ORDER BY nombre`).all()).results.map((x) => x.nombre) : [];
+  return `skills needed: ${nombres.join(', ') || '—'}`;
+}
+// Relaciones que llegan en el mismo PUT/POST: agencias, skills, personas (estimación), personas a informar y otros contactos
 async function guardaRelaciones(db, id, body, rol, actual, user, titulo) {
   const cambios = [];
   if (Array.isArray(body.agencias)) {
@@ -367,6 +391,10 @@ async function guardaRelaciones(db, id, body, rol, actual, user, titulo) {
     await db.batch([db.prepare('DELETE FROM demanda_agencias WHERE demanda_id = ?').bind(id),
       ...ids.map((a) => db.prepare('INSERT OR IGNORE INTO demanda_agencias (demanda_id, agencia_id) SELECT ?, id FROM agencias WHERE id = ?').bind(id, a))]);
     if (!actual || actual.agencias.join() !== ids.join()) cambios.push(`agencies: ${ids.join(', ') || '—'}`);
+  }
+  if (Array.isArray(body.skills)) {
+    const c = await guardaSkillsDemanda(db, id, body.skills, actual);
+    if (c) cambios.push(c);
   }
   if (Array.isArray(body.personas)) {
     if (actual && !puede(rol, 'asignar')) return { error: 'Only the admin, directors and PMs can assign people. Estimate your own line from it' };
@@ -383,10 +411,38 @@ async function guardaRelaciones(db, id, body, rol, actual, user, titulo) {
   return { cambios };
 }
 
+// Cliente y proyecto escritos a mano o detectados por la IA que no estaban en las listas: se dan de alta al crear la request
+// y quedan guardados para siempre. Si ya existe uno con el mismo nombre (sin distinguir mayúsculas ni acentos), se usa ese.
+const mismoNombre = (a, b) => String(a || '').trim().toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  === String(b || '').trim().toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+async function buscaOCrea(db, { tabla, candidatos, nombre, insert, valores, user }) {
+  const ya = candidatos.find((x) => mismoNombre(x.nombre, nombre));
+  if (ya) return ya.id;
+  const r = await db.prepare(insert).bind(...valores).first();
+  await log(db, tabla.replace(/s$/, ''), r.id, 'creada', `${nombre} (from a new request)`, user);
+  return r.id;
+}
+async function altasDesdeDemanda(db, d, body, user) {
+  const cn = body.cliente_nuevo && typeof body.cliente_nuevo === 'object' ? body.cliente_nuevo : null;
+  const nombreCli = txt(cn?.nombre, 200);
+  if (!d.cliente_id && nombreCli) {
+    d.cliente_id = await buscaOCrea(db, { tabla: 'clientes', nombre: nombreCli, user,
+      candidatos: (await db.prepare('SELECT id, nombre FROM clientes').all()).results,
+      insert: `INSERT INTO clientes (nombre, sector, client_family, pais, origen) VALUES (?,?,?,?, 'app') RETURNING id`,
+      valores: [nombreCli, txt(cn.sector, 200), txt(cn.client_family, 200), txt(cn.pais, 100)] });
+  }
+  const nombrePro = txt(body.proyecto_nuevo, 200);
+  if (d.cliente_id && !d.proyecto_id && nombrePro) {
+    d.proyecto_id = await buscaOCrea(db, { tabla: 'proyectos', nombre: nombrePro, user,
+      candidatos: (await db.prepare('SELECT id, nombre FROM proyectos WHERE cliente_id = ?').bind(d.cliente_id).all()).results,
+      insert: 'INSERT INTO proyectos (cliente_id, nombre) VALUES (?,?) RETURNING id', valores: [d.cliente_id, nombrePro] });
+  }
+}
 async function createDemanda(db, body, user, rol) {
   const { d, error } = limpiaDemanda({ estado: 'new', tipo: 'poc', ...body });
   if (error) return err(error);
   if (!d.titulo) return err('The title is required');
+  await altasDesdeDemanda(db, d, body, user);
   if (!['new', 'assigned'].includes(d.estado) && !puede(rol, 'editar')) d.estado = 'new';
   if (!d.prioridad) {
     const c = d.cliente_id ? await db.prepare('SELECT * FROM clientes WHERE id = ?').bind(d.cliente_id).first() : null;
@@ -425,7 +481,10 @@ async function updateDemanda(db, id, body, user, rol) {
     const cols = Object.keys(d);
     await db.prepare(`UPDATE demandas SET ${cols.map((c) => `${c} = ?`).join(', ')}, actualizado = datetime('now') WHERE id = ?`).bind(...cols.map((c) => d[c]), id).run();
   }
-  const actual = { agencias: (await db.prepare('SELECT agencia_id FROM demanda_agencias WHERE demanda_id = ? ORDER BY rowid').bind(id).all()).results.map((x) => x.agencia_id) };
+  const actual = {
+    agencias: (await db.prepare('SELECT agencia_id FROM demanda_agencias WHERE demanda_id = ? ORDER BY rowid').bind(id).all()).results.map((x) => x.agencia_id),
+    skills: (await db.prepare('SELECT skill_id FROM demanda_skills WHERE demanda_id = ?').bind(id).all()).results.map((x) => x.skill_id),
+  };
   const rel = await guardaRelaciones(db, id, body, rol, actual, user, d.titulo || antes.titulo);
   if (rel.error) return err(rel.error, 403);
   await registraEdicion(db, id, d, antes, cambios, rel.cambios, user);
@@ -502,6 +561,7 @@ const MAESTROS = {
   contactos: { campos: ['nombre', 'email', 'area', 'es_manager', 'activo'], req: 'nombre', permiso: 'maestros' },
   personas: { campos: ['nombre', 'email', 'rol', 'funcion', 'tarifa_dia', 'capacidad', 'activo'], req: 'nombre', permiso: 'admin' },
   agencias: { campos: ['id', 'nombre', 'dominio', 'madurez', 'resumen', 'activo'], req: 'nombre', permiso: 'admin' },
+  skills: { campos: ['nombre', 'activo'], req: 'nombre', permiso: 'admin' },
 };
 // Valores del cuerpo limitados a los campos de la lista: '' → null y textos recortados
 function valoresMaestro(def, body) {
@@ -600,26 +660,41 @@ const jsonDe = (t) => {
 
 const CAMPOS_IA = ['titulo', 'tipo', 'prioridad', 'criticidad', 'cliente_id', 'proyecto', 'manager_id', 'pais', 'sponsor', 'descripcion', 'beneficio', 'tecnologias',
   'cuenta_cargo', 'importe', 'esfuerzo_estimado', 'fecha_inicio', 'fecha_fin', 'notas'];
+// Además de los campos: cliente y proyecto que no están en las listas (se proponen como alta) y el resumen de los adjuntos
+const CAMPOS_IA_EXTRA = ['cliente_nuevo', 'cliente_nuevo_family', 'cliente_nuevo_sector', 'cliente_nuevo_pais', 'resumen_adjuntos'];
 const ESQUEMA_DEMANDA = {
   type: 'object',
-  properties: { ...Object.fromEntries(CAMPOS_IA.map((k) => [k, { type: 'string' }])), agencias: { type: 'array', items: { type: 'string' } },
+  properties: { ...Object.fromEntries([...CAMPOS_IA, ...CAMPOS_IA_EXTRA].map((k) => [k, { type: 'string' }])), agencias: { type: 'array', items: { type: 'string' } },
     lineas: { type: 'array', items: { type: 'object', properties: { persona_id: { type: 'string' }, agencia_id: { type: 'string' }, funcion: { type: 'string' } },
       required: ['persona_id', 'agencia_id', 'funcion'], additionalProperties: false } } },
-  required: [...CAMPOS_IA, 'agencias', 'lineas'],
+  required: [...CAMPOS_IA, ...CAMPOS_IA_EXTRA, 'agencias', 'lineas'],
   additionalProperties: false,
 };
-async function demandaIA(db, env, body) {
+const MAX_VARIAS = 15;
+const ESQUEMA_VARIAS = { type: 'object', properties: { demandas: { type: 'array', items: ESQUEMA_DEMANDA } }, required: ['demandas'], additionalProperties: false };
+// Texto de entrada para la IA: lo escrito más el texto de los adjuntos (cada uno marcado con su nombre)
+async function entradaIA(env, body) {
   const texto = String(body.texto || '').trim();
-  if (texto.length < 20) return err('Paste, dictate or upload a bit more first');
-  const c = await catalogos(db, 'builder');
+  const docs = (Array.isArray(body.documentos) ? body.documentos : []).slice(0, MAX_DOCS);
+  const leidos = await Promise.all(docs.map((d) => textoDocumento(env, d)));
+  const conTexto = leidos.filter((d) => d.texto);
+  const partes = [texto && `<text>\n${texto.slice(0, 40000)}\n</text>`, ...conTexto.map((d) => `<attachment name="${d.nombre.replace(/"/g, "'")}">\n${d.texto}\n</attachment>`)].filter(Boolean);
+  return { contenido: partes.join('\n\n'), largo: texto.length + conTexto.reduce((s, d) => s + d.texto.length, 0),
+    adjuntos: leidos.map((d) => ({ nombre: d.nombre, leido: !!d.texto, recortado: !!d.recortado, error: d.error || null })) };
+}
+function promptDemanda(c, varias) {
   const hoy = new Date().toISOString().slice(0, 10);
-  const system = `You help a cross-cutting AI innovation team at a consulting firm (NTT DATA, Quality Engineering) register new requests: PoCs of an AI agency, implementations, research, demos, agency showcases, improvements, support to a team that builds something, trainings, adoption advisory, talks or the newsletter.
-You receive a voice-note transcription, meeting notes or an email. Extract the demand and reply ONLY with a JSON object with these keys (all strings except "agencias"; use "" when the text does not say it, never invent):
+  return `You help a cross-cutting AI innovation team at a consulting firm (NTT DATA, Quality Engineering) register new requests: PoCs of an AI agency, implementations, research, demos, agency showcases, improvements, support to a team that builds something, trainings, adoption advisory, talks or the newsletter.
+You receive a voice-note transcription, meeting notes, an email and/or the text of attached documents (each inside <attachment>). ${varias
+    ? `The input may contain SEVERAL different requests (for example a list of demands from the same client). Reply ONLY with a JSON object {"demandas": [...]} with one object per distinct request (at most ${MAX_VARIAS}); do not split one request into several. Each object has these keys`
+    : 'Extract the demand and reply ONLY with a JSON object with these keys'} (all strings except "agencias" and "lineas"; use "" when the text does not say it, never invent):
 - titulo: short title (max 80 chars), in the input language.
 - tipo: one of ${TIPOS.join(', ')} (poc = proof of concept of an agency; implementacion = roll-out at a client; investigacion = researching a technology; demo = preparing a demo; ensenar_agencia = showing an existing agency; mejora = improving an existing capability; soporte = helping a team that is building something on its own; formacion = a training (e.g. GitHub Copilot); asesoria = advising projects on AI adoption; charla = a talk; boletin = the newsletter).
 - prioridad: one of ${PRIORIDADES.join(', ')} or "".
 - criticidad: one of ${CRITICIDADES.join(', ')} or "".
 - cliente_id: the id of the client from the CLIENTS list below that the text refers to, or "" if none or unsure.
+- cliente_nuevo: ONLY if the text clearly names a client that is NOT in the CLIENTS list (e.g. a new country subsidiary), its name as written; else "".
+- cliente_nuevo_family, cliente_nuevo_sector, cliente_nuevo_pais: for that new client, the most likely client family and sector taken from the CLIENTS list (e.g. the same group) and its country; else "".
 - proyecto: project name inside that client, if mentioned.
 - manager_id: id from the MANAGERS list if the responsible manager is mentioned, else "".
 - sponsor: person or area sponsoring it at the client, if mentioned.
@@ -630,8 +705,9 @@ You receive a voice-note transcription, meeting notes or an email. Extract the d
 - importe: amount in euros as digits only (e.g. "220000"), if mentioned.
 - esfuerzo_estimado: estimated effort in person-days as digits, if mentioned (convert weeks x5, months x20).
 - fecha_inicio, fecha_fin: YYYY-MM-DD if dates are mentioned (today is ${hoy}; resolve relative dates).
-- pais: country if the request does not come from Spain (one of ${PAISES.join(', ')}), else "".
+- pais: country if the request does not come from Spain (one of ${c.paises.join(', ')}), else "".
 - notas: anything else useful (people to inform, risks, open questions).
+- resumen_adjuntos: if there are attachments, a summary of 3-8 bullet lines ("- ...") of what they contain that matters for this request; else "".
 - agencias: ids from the AGENCIES list that the demand would use or show, or [].
 - lineas: who will do what, if said: [{persona_id from TEAM, agencia_id from AGENCIES or "", funcion: what that person does}], else [].
 CLIENTS (id|name|client family|sector):
@@ -642,8 +718,16 @@ MANAGERS (id|name):
 ${c.contactos.filter((x) => x.activo && x.es_manager).map((x) => `${x.id}|${x.nombre}`).join('\n') || '(none yet)'}
 TEAM (id|name|role):
 ${c.personas.filter((x) => x.activo).map((x) => `${x.id}|${x.nombre}|${x.funcion || x.rol || ''}`).join('\n')}`;
-  const r = jsonDe(await llamaIA(env, { system, content: `<text>\n${texto.slice(0, 40000)}\n</text>`, schema: ESQUEMA_DEMANDA, max_tokens: 3000 }));
-  return json(normalizaIA(r, c));
+}
+async function demandaIA(db, env, body, varias = false) {
+  const e = await entradaIA(env, body);
+  if (e.largo < 20) return err(e.adjuntos.length ? `The attachments could not be read (${e.adjuntos.map((a) => `${a.nombre}: ${a.error}`).join('; ')}). Paste the text instead` : 'Paste, dictate or upload a bit more first');
+  const c = await catalogos(db, 'builder');
+  const system = promptDemanda(c, varias);
+  const r = jsonDe(await llamaIA(env, { system, content: e.contenido, schema: varias ? ESQUEMA_VARIAS : ESQUEMA_DEMANDA, max_tokens: varias ? 8000 : 3000 }));
+  if (!varias) return json({ ...normalizaIA(r, c), adjuntos_leidos: e.adjuntos });
+  const lista = (Array.isArray(r?.demandas) ? r.demandas : Array.isArray(r) ? r : []).slice(0, MAX_VARIAS).map((x) => normalizaIA(x || {}, c)).filter((x) => x.titulo);
+  return json({ demandas: lista, adjuntos_leidos: e.adjuntos });
 }
 
 // Importes y días que dicta la IA ("220.000", "12,5") → número, o '' si no lo es
@@ -665,8 +749,19 @@ function normalizaIA(r, c) {
   }
   for (const k of ['importe', 'esfuerzo_estimado']) out[k] = numeroIA(out[k]);
   for (const k of ['fecha_inicio', 'fecha_fin']) if (!/^\d{4}-\d{2}-\d{2}$/.test(out[k])) out[k] = '';
-  if (!c.paises.includes(out.pais) || out.pais === 'España') out.pais = '';
-  return { ...out, ...relacionesIA(r, c) };
+  out.pais = paisIA(out.pais, c);
+  const nuevo = clienteNuevoIA(r, out, c);   // puede completar out.cliente_id si el nombre ya existe
+  return { ...out, ...nuevo, resumen_adjuntos: String(r.resumen_adjuntos || '').trim().slice(0, 4000), ...relacionesIA(r, c) };
+}
+const paisIA = (p, c) => (c.paises.includes(p) && p !== 'España' ? p : '');
+// Cliente que la IA ve en el texto y no está en la lista: se propone darlo de alta (queda guardado para siempre)
+function clienteNuevoIA(r, out, c) {
+  const nombre = String(r.cliente_nuevo || '').trim().slice(0, 200);
+  if (out.cliente_id || !nombre) return { cliente_nuevo: null };
+  const existe = c.clientes.find((x) => x.nombre.toLowerCase() === nombre.toLowerCase());
+  if (existe) { out.cliente_id = existe.id; return { cliente_nuevo: null }; }
+  const s = (k) => String(r[k] || '').trim().slice(0, 200);
+  return { cliente_nuevo: { nombre, client_family: s('cliente_nuevo_family'), sector: c.sectores.includes(s('cliente_nuevo_sector')) ? s('cliente_nuevo_sector') : '', pais: s('cliente_nuevo_pais') } };
 }
 // Agencias y líneas propuestas por la IA: solo ids de agencias y personas que existen
 function relacionesIA(r, c) {
@@ -713,6 +808,7 @@ async function rutaIA(db, env, m, id, body, user) {
     let r;
     if (id === 'transcribir') r = await transcribir(env, body);
     else if (id === 'demanda') r = await demandaIA(db, env, body);
+    else if (id === 'demandas') r = await demandaIA(db, env, body, true);
     else return err('Route not found', 404);
     if (r.ok) await db.prepare('INSERT INTO uso_ia (usuario, tipo) VALUES (?, ?)').bind(user, id).run();
     return r;
@@ -858,7 +954,7 @@ async function gestionUsuarios(db, m, id, sub, body, actor) {
 
 async function backup(db) {
   const out = { app: 'nicole', version: APP_VERSION, fecha: new Date().toISOString() };
-  for (const t of ['demandas', 'demanda_agencias', 'demanda_personas', 'demanda_contactos', 'clientes', 'proyectos', 'agencias', 'personas', 'contactos', 'eventos', 'avisos']) {
+  for (const t of ['demandas', 'demanda_agencias', 'demanda_personas', 'demanda_contactos', 'demanda_skills', 'clientes', 'proyectos', 'agencias', 'personas', 'contactos', 'skills', 'persona_skills', 'ausencias', 'eventos', 'avisos']) {
     out[t] = (await db.prepare(`SELECT * FROM ${t}`).all()).results;
   }
   out.adjuntos = (await db.prepare('SELECT id, demanda_id, nombre, tipo_doc, mime, tamano, clave_r2, subido_por, fecha FROM adjuntos').all()).results;
@@ -1003,7 +1099,117 @@ async function rutaInvitaciones({ db, m, body, user, isAdmin }) {
   return json({ token, expira_dias: 7 }, 201);
 }
 
+// ---------- Equipo: ausencias, skills del perfil y asignación automática ----------
+// Cada persona (ficha de Lists › Team enlazada a su email) rellena sus ausencias y sus skills; el admin puede hacerlo por cualquiera.
+const jsonSeguro = (t) => { try { const v = JSON.parse(t || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
+const hoyISO = () => new Date().toISOString().slice(0, 10);
+
+// Persona de la ficha del perfil, comprobando que quien llama puede cambiarla (la suya, o cualquiera si es admin). Devuelve { p } o { res } con el error.
+async function personaEditable(db, id, user, isAdmin) {
+  const n = idNum(id);
+  if (n == null) return { res: err('Invalid person id') };
+  const p = await db.prepare('SELECT id, nombre, lower(email) AS email FROM personas WHERE id = ?').bind(n).first();
+  if (!p) return { res: err('Person not found', 404) };
+  if (!isAdmin && p.email !== user) return { res: err('You can only change your own profile', 403) };
+  return { p };
+}
+
+// Ausencias de un año. El tipo privado (sick leave) solo lo ven su dueño y el admin; el resto ve «Other».
+async function listaAusencias(db, url, user, isAdmin) {
+  const anio = Number(url.searchParams.get('anio')) || new Date().getUTCFullYear();
+  if (!Number.isInteger(anio) || anio < 2000 || anio > 2100) return err('Invalid year');
+  const persona = idNum(url.searchParams.get('persona'));
+  const { results } = await db.prepare('SELECT a.persona_id, a.datos, lower(p.email) AS email FROM ausencias a JOIN personas p ON p.id = a.persona_id WHERE a.anio = ?').bind(anio).all();
+  return json(results.filter((r) => persona == null || r.persona_id === persona).flatMap((r) => {
+    const verTodo = isAdmin || r.email === user;
+    return Object.entries(jsonSeguro(r.datos)).map(([dia, tipo]) => ({ persona_id: r.persona_id, dia, tipo: tipo === TIPO_PRIVADO && !verTodo ? TIPO_GENERICO : tipo }));
+  }));
+}
+async function guardaAusencias(db, id, body, user, isAdmin) {
+  const { p, res } = await personaEditable(db, id, user, isAdmin);
+  if (res) return res;
+  const anio = Number(body.anio);
+  const { dias, error } = validaDias(anio, body.dias);
+  if (error) return err(error);
+  await db.prepare(`INSERT INTO ausencias (persona_id, anio, datos) VALUES (?,?,?) ON CONFLICT(persona_id, anio) DO UPDATE SET datos = excluded.datos, actualizado = datetime('now')`)
+    .bind(p.id, anio, JSON.stringify(dias)).run();
+  await log(db, 'persona', p.id, 'ausencias', `${p.nombre}: absences of ${anio} updated (${Object.keys(dias).length} days)`, user);
+  return json({ ok: true, dias: Object.keys(dias).length });
+}
+function rutaAusencias({ db, url, m, id, body, user, isAdmin }) {
+  if (m === 'GET') return listaAusencias(db, url, user, isAdmin);
+  if (m === 'PUT' && id) return guardaAusencias(db, id, body, user, isAdmin);
+}
+
+// Id de una skill por id o por nombre; si el nombre no existe se crea (cualquiera puede añadir skills desde su perfil)
+async function resuelveSkill(db, it, user) {
+  if (it.skill_id) {
+    const id = idNum(it.skill_id);
+    return id != null && (await db.prepare('SELECT 1 FROM skills WHERE id = ?').bind(id).first()) ? id : null;
+  }
+  const nombre = txt(it.nombre, 40);
+  if (!nombre) return null;
+  const hay = await db.prepare('SELECT id FROM skills WHERE nombre = ?').bind(nombre).first();
+  if (hay) return hay.id;
+  const nueva = await db.prepare('INSERT INTO skills (nombre) VALUES (?) ON CONFLICT DO NOTHING RETURNING id').bind(nombre).first();
+  if (nueva) await log(db, 'skill', nueva.id, 'creada', nombre, user);
+  return nueva?.id ?? (await db.prepare('SELECT id FROM skills WHERE nombre = ?').bind(nombre).first())?.id ?? null;
+}
+async function guardaPerfilSkills(db, id, body, user, isAdmin) {
+  const { p, res } = await personaEditable(db, id, user, isAdmin);
+  if (res) return res;
+  if (!Array.isArray(body.skills)) return err('skills must be a list');
+  const elegidas = new Map();
+  for (const it of body.skills.slice(0, 80)) {
+    const sid = await resuelveSkill(db, it || {}, user);
+    if (sid) elegidas.set(sid, [1, 2, 3].includes(Number(it.nivel)) ? Number(it.nivel) : 1);
+  }
+  await db.batch([db.prepare('DELETE FROM persona_skills WHERE persona_id = ?').bind(p.id),
+    ...[...elegidas].map(([sid, nivel]) => db.prepare('INSERT INTO persona_skills (persona_id, skill_id, nivel) VALUES (?,?,?)').bind(p.id, sid, nivel))]);
+  await log(db, 'persona', p.id, 'skills', `${p.nombre}: ${elegidas.size} skills`, user);
+  return json({ ok: true, skills: elegidas.size });
+}
+function rutaPerfil({ db, m, id, body, user, isAdmin }) {
+  if (m === 'PUT' && id) return guardaPerfilSkills(db, id, body, user, isAdmin);
+}
+
+// Requests abiertas con sus líneas (la carga actual), equipo, skills y ausencias: lo que necesita public/js/asignacion.js
+async function datosAsignacion(db) {
+  const aj = await leeAjustes(db);
+  const { results } = await db.prepare(`${SQL_DEM} WHERE d.archivada = 0`).all();
+  const rel = await relaciones(db, results.map((d) => d.id));
+  const q = (s, ...b) => db.prepare(s).bind(...b).all().then((r) => r.results);
+  const [personas, skills, personaSkills, filasAus] = await Promise.all([
+    q('SELECT id, nombre, capacidad, activo FROM personas WHERE activo = 1'),
+    q('SELECT id, nombre, activo FROM skills'),
+    q('SELECT persona_id, skill_id, nivel FROM persona_skills'),
+    q('SELECT persona_id, datos FROM ausencias WHERE anio >= ?', new Date().getUTCFullYear()),
+  ]);
+  const ausencias = {};
+  for (const f of filasAus) Object.assign((ausencias[f.persona_id] ||= {}), jsonSeguro(f.datos));
+  return { demandas: results.map((d) => componeDemanda(d, rel, aj, false)), personas, skills, personaSkills, ausencias, hoy: hoyISO() };
+}
+async function aplicaPropuesta(db, p, user) {
+  await guardaLineas(db, p.demanda_id, lineasDePropuesta(p), user, p.titulo);
+  await log(db, 'demanda', p.demanda_id, 'editada', `auto-assigned: ${p.lineas.map((l) => `${l.nombre} (${l.skills.join(', ')})`).join('; ')}`, user);
+  await autoEstado(db, p.demanda_id, user);
+}
+// GET: propuestas para las requests sin asignar. POST { ids }: aplica las de esas requests (se recalculan en el servidor, no se fían del navegador).
+async function rutaAutoasignar({ db, m, body, user, rol }) {
+  if (!puede(rol, 'asignar')) return err('Only the admin, directors and PMs can assign people', 403);
+  const propuestas = proponeAsignaciones(await datosAsignacion(db));
+  if (m === 'GET') return json({ propuestas, hoy: hoyISO() });
+  if (m !== 'POST') return;
+  const ids = new Set((Array.isArray(body.ids) ? body.ids : []).map(Number));
+  const aplicables = propuestas.filter((p) => ids.has(p.demanda_id) && p.lineas.length);
+  for (const p of aplicables) await aplicaPropuesta(db, p, user);
+  return json({ aplicadas: aplicables.map((p) => p.demanda_id), omitidas: [...ids].filter((i) => !aplicables.some((p) => p.demanda_id === i)) });
+}
+
 const RUTAS = {
+  ausencias: rutaAusencias,
+  perfil: rutaPerfil,
+  autoasignar: rutaAutoasignar,
   preferencias: rutaPreferencias,
   catalogos: async ({ db, m, rol }) => (m === 'GET' ? json(await catalogos(db, rol)) : undefined),
   demandas: rutaDemandas,

@@ -1,5 +1,51 @@
 # Cambios
 
+## 1.4.0 · 04/12/2026
+
+Altas más rápidas desde texto
+- El asistente de «New request» se abre siempre: se pega un email o unas notas, se graba o se dicta, y «Fill in with AI» rellena el formulario (atajo ⌘ + Enter). Sin IA, «Use the text as it is» pone la primera línea como título y el resto como descripción.
+- **Several from a text** (Requests, Kanban, Gantt e Inicio): la IA lee un email o una lista con varias peticiones y propone una request por cada una; se revisan (título y tipo editables), se marcan y se crean juntas, con los adjuntos si se quiere.
+- **Adjuntos en el alta**: se adjuntan ficheros en el propio formulario y se suben al crear la request. La IA lee PDF, Word, PowerPoint, Excel, CSV, emails (.eml), HTML y texto (hasta 10 MB cada uno) y añade a las notas un resumen de lo que importa. PowerPoint y Word se leen en la propia API; PDF y Excel con la conversión a Markdown de Workers AI (gratuita para documentos).
+
+Clientes y proyectos que se quedan
+- Si el cliente no está en la lista («+ The client is not in the list») o la IA detecta uno nuevo (p. ej. Orange Belgium), se da de alta al crear la request con su family, sector y país, y queda en Lists para siempre. Igual con un proyecto nuevo. Si ya existe uno con el mismo nombre (sin distinguir mayúsculas ni acentos) se reutiliza. Funciona para cualquier rol que cree requests.
+
+Nuevo estado Standby
+- Para requests aparcadas que se retomarán: columna propia en el Kanban, filtro y selector de estado. No cuenta en la capacidad ni en «Ending soon» hasta que vuelve a moverse.
+
+No perder lo escrito
+- El alta se guarda como borrador en el navegador en cada cambio: si se cierra la ventana o se va atrás sin querer (gesto de dos dedos del trackpad), al abrir «New request» aparece tal cual, con aviso y opción «Start from scratch». Se borra al crear la request. Los ficheros no se guardan en el borrador (se avisa de cuáles había).
+- Los cambios sin guardar de una ficha también se guardan y se recuperan al volver, salvo que alguien haya cambiado la request entretanto.
+- Se desactiva el gesto de «atrás» al desplazarse en horizontal dentro de Nicole (Chrome, Edge y Firefox; Safari puede seguir haciéndolo, pero el borrador lo cubre).
+
+Tarjetas y lista
+- Las agencias de cada request se ven como etiquetas (hasta 3; si hay más, «+N») en el Kanban y en la lista. Si las agencias las llevan personas distintas, cada etiqueta lleva sus iniciales; si son todas de la misma persona, no se repite.
+- Cada persona aparece una sola vez aunque tenga varias líneas, con el número de líneas al lado y el detalle al pasar el ratón. Igual en el Gantt por request.
+- Se mantiene «Move to…» en las tarjetas: es la alternativa al arrastre con teclado y en pantallas táctiles.
+
+Pruebas
+- API: Standby, cliente y proyecto nuevos (alta, reutilización y que no se crean si ya hay cliente elegido), IA de varias requests sin IA configurada.
+- Unitarias: lectura de PowerPoint, Word, HTML, email, PDF/Excel vía toMarkdown y errores; borradores (caducidad a 30 días); Standby fuera de la capacidad.
+- Interfaz: borrador del alta tras «volver», «Use the text as it is», cliente nuevo que queda en Lists, adjunto subido al crear, borrador de la ficha, etiquetas de agencias, persona sin repetir y columna Standby.
+
+## 1.3.0 · 03/12/2026
+
+Equipo: ausencias, skills y asignación automática
+- **Perfil** (menú Team › My profile): cada persona marca sus ausencias en un calendario anual (Vacation, Sick leave, Training, Permission, Unpaid leave, Personal days, Compensatory, Legal absence, Other): se elige el tipo y se pulsa el primer y el último día, o se arrastra; repetir un periodo lo quita. Los fines de semana no se marcan. Cada uno edita lo suyo y el admin puede editar el de cualquiera. Requiere que su email esté enlazado en Lists › Team.
+- **Calendar** (Team › Calendar): calendario mensual con quién está fuera cada día, filtro por persona y resumen de días de cada uno. La baja (Sick leave) solo la ven su dueño y el admin; para el resto aparece como «Other».
+- **Skills** (Team › Skills): quién tiene cada skill (con nivel Basic / Intermediate / Expert) y, al revés, las skills de cada persona. Cada perfil rellena las suyas; si una skill no existe, se crea al escribirla. El admin puede desactivar skills. Catálogo inicial de 18 skills.
+- **Capacity** pasa a ser **semanal**, de 2 a 8 semanas como máximo (unos 2 meses), y la capacidad de cada semana descuenta los días de ausencia del perfil. «off» = toda la semana fuera.
+- **Skills needed** en cada request (ficha y alta).
+- **Asignación automática** (Home, para quien asigna): para cada request New sin personas propone el equipo más pequeño (1 a 3 personas) que cubre las skills necesarias y tiene capacidad libre durante las fechas de la request. Las skills salen de las elegidas en la request o de las que aparezcan por nombre en sus tecnologías o título. Es una propuesta: no se asigna nada hasta pulsar Assign (o Assign all ready); entonces cada persona recibe su aviso para estimar. Se procesan por prioridad y lo propuesto cuenta como carga para las siguientes. Sin skills, sin nadie con la skill, sin capacidad o con la fecha de fin pasada, explica por qué no puede.
+- API: `GET/PUT ausencias`, `PUT perfil/<persona>` (skills), `GET/POST autoasignar`, `PUT skills/<id>` (admin) y el campo `skills` en las requests. El backup incluye las tablas nuevas.
+
+Pruebas
+- Unitarias de ausencias (rangos y alternar), capacidad semanal y asignación automática; de API para ausencias (permisos y privacidad de la baja), skills y asignación; de interfaz para perfil (arrastre, guardado), Skills, Calendar, capacidad semanal y Assign.
+
+Pendiente a propósito
+- Los festivos no se descuentan de la capacidad (solo las ausencias marcadas en los perfiles).
+- La IA de alta desde audio o notas aún no rellena las skills de la request.
+
 ## 1.2.0 · 30/11/2026
 
 Contraseñas

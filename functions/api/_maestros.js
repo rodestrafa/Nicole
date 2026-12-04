@@ -38,3 +38,9 @@ export const REGLAS_PRIORIDAD = [
 ];
 // La regla se calcula igual en el navegador y en la API: una sola implementación en public/js/prioridad.js
 export { prioridadSugerida } from '../../public/js/prioridad.js';
+
+// Initial skills catalogue (loaded once into an empty database). Everyone can add more from their profile; the admin can deactivate them.
+export const SKILLS_INICIALES = [
+  'Playwright', 'Selenium', 'Tosca', 'API testing', 'Performance testing', 'Test automation', 'Test management', 'GenAI', 'Prompt engineering', 'AI agents',
+  'Python', 'JavaScript', 'Java', 'CI/CD', 'Cloud (AWS)', 'Agile / Scrum', 'Demos and presentations', 'Training delivery',
+];

@@ -11,6 +11,10 @@ const CLAVE_ADMIN = 'Clave-ui-admin-1';
 const EMAIL_B = 'builder.ui@nttdata.com';
 const PERSONA = 'Ana Prueba';
 const TITULO = 'PoC de la prueba de interfaz';
+const TITULO_AUTO = 'Request para la asignación automática';
+const TITULO_BORRADOR = 'Request con borrador y cliente nuevo';
+const CLIENTE_NUEVO = 'Orange Belgium UI';
+const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 let navegador, page;
 const errores = [];
@@ -74,7 +78,7 @@ test('primer acceso del admin: obliga a elegir usuario y contraseña de 8 o más
 
 test('menú del admin con todas las secciones', async () => {
   const nav = page.getByRole('navigation', { name: 'Main' });
-  for (const n of ['Home', 'Requests', 'Kanban', 'Gantt', 'Capacity', 'Lists', 'History', 'Users', 'Settings', 'Help']) {
+  for (const n of ['Home', 'Requests', 'Kanban', 'Gantt', 'Capacity', 'Calendar', 'Skills', 'My profile', 'Lists', 'History', 'Users', 'Settings', 'Help']) {
     assert.equal(await nav.getByRole('link', { name: n, exact: true }).count(), 1, n);
   }
 });
@@ -153,6 +157,58 @@ test('ficha: contactos y agencias', async () => {
   assert.equal(await page.locator('.agencias-sel .chip.on').count(), 1);
 });
 
+test('ficha: los cambios sin guardar se recuperan al volver (p. ej. tras ir atrás sin querer)', async () => {
+  const url = page.url();
+  await page.getByLabel('Description').fill('Cambio que no se ha guardado');
+  await page.locator('.barra-guardar').waitFor();
+  await ir('#/demandas');
+  await page.goto(url);
+  await page.getByText(/Unsaved changes from your last visit/).waitFor();
+  assert.equal(await page.getByLabel('Description').inputValue(), 'Cambio que no se ha guardado');
+  await page.locator('.barra-guardar').getByRole('button', { name: 'Discard' }).click();
+  assert.equal(await page.locator('.barra-guardar').count(), 0);
+});
+
+test('alta: borrador automático, cliente nuevo que queda en la lista y adjunto', async () => {
+  await ir('#/demandas');
+  await page.getByRole('button', { name: '+ New request' }).click();
+  let m = page.getByRole('dialog', { name: 'New request' });
+  await m.getByLabel('Title').fill(TITULO_BORRADOR);
+  await m.getByLabel('Text for the AI').fill('Notas pegadas de un email');
+  // Volver atrás (como el gesto de dos dedos del trackpad) cierra la ventana; el borrador sigue ahí
+  await ir('#/kanban');
+  await page.getByRole('button', { name: '+ New request' }).click();
+  m = page.getByRole('dialog', { name: 'New request' });
+  await m.getByText(/Draft restored/).waitFor();
+  assert.equal(await m.getByLabel('Title').inputValue(), TITULO_BORRADOR);
+  assert.equal(await m.getByLabel('Text for the AI').inputValue(), 'Notas pegadas de un email');
+  // Sin IA: el texto tal cual rellena título y descripción
+  await m.getByLabel('Text for the AI').fill('Asunto: PoC de Accessibility\nLa app nueva de clientes');
+  await m.getByRole('button', { name: 'Use the text as it is' }).click();
+  assert.equal(await m.getByLabel('Title').inputValue(), 'PoC de Accessibility');
+  assert.equal(await m.getByLabel('Description').inputValue(), 'La app nueva de clientes');
+  await m.getByLabel('Title').fill(TITULO_BORRADOR);
+  await m.getByRole('button', { name: '+ The client is not in the list' }).click();
+  await m.getByLabel('New client name').fill(CLIENTE_NUEVO);
+  await m.getByLabel('New client sector').selectOption('Telco & Media');
+  await m.locator('input[type=file][multiple]').first().setInputFiles({ name: 'alcance.txt', mimeType: 'text/plain', buffer: Buffer.from('Alcance de la PoC') });
+  await m.getByText('alcance.txt').waitFor();
+  await m.getByRole('button', { name: 'Create request' }).click();
+  await page.waitForURL(/#\/demanda\/\d+/);
+  await page.locator('.adjuntos').getByRole('link', { name: 'alcance.txt' }).waitFor();
+  await hasta(async () => (await page.getByLabel('Client / account').locator('option:checked').innerText()).includes(CLIENTE_NUEVO), 'el cliente nuevo queda elegido');
+  // El borrador se borra al crear
+  await ir('#/demandas');
+  await page.getByRole('button', { name: '+ New request' }).click();
+  m = page.getByRole('dialog', { name: 'New request' });
+  assert.equal(await m.getByLabel('Title').inputValue(), '');
+  assert.equal(await m.getByText(/Draft restored/).count(), 0);
+  await m.getByRole('button', { name: 'Close (keep draft)' }).click();
+  // Y el cliente está en Lists para siempre
+  await ir('#/maestros/clientes');
+  await page.locator('table').getByText(CLIENTE_NUEVO).waitFor();
+});
+
 test('lista: buscar, filtrar, ordenar y guardar una vista', async () => {
   await ir('#/demandas');
   await page.getByRole('link', { name: TITULO }).waitFor();
@@ -180,6 +236,15 @@ test('kanban: la tarjeta está en su columna y se mueve con el selector', async 
   await page.getByLabel(`Move “${TITULO}” to`).selectOption('progress');
   await col('In progress').getByText(TITULO).waitFor();
   assert.equal(await col('Planned').getByText(TITULO).count(), 0);
+  // Etiqueta de la agencia en la tarjeta y una sola vez cada persona
+  const tarjeta = page.locator('.kanban .card', { hasText: TITULO });
+  assert.equal(await tarjeta.locator('.tag-ag').count(), 1);
+  assert.equal(await tarjeta.locator('.avatar').count(), 1);
+  // Standby: se aparca y se retoma
+  await page.getByLabel(`Move “${TITULO}” to`).selectOption('standby');
+  await col('Standby').getByText(TITULO).waitFor();
+  await page.getByLabel(`Move “${TITULO}” to`).selectOption('progress');
+  await col('In progress').getByText(TITULO).waitFor();
 });
 
 test('gantt: por persona y por request', async () => {
@@ -194,13 +259,25 @@ test('gantt: por persona y por request', async () => {
   await page.getByRole('button', { name: 'By person' }).click();
 });
 
-test('capacidad: carga de la persona en los meses de su línea', async () => {
+test('capacidad: carga semanal de la persona, máximo 8 semanas', async () => {
   await ir('#/capacidad');
   const fila = page.locator('table.capacidad tr', { hasText: PERSONA });
   await fila.waitFor();
-  const cargas = await fila.locator('.carga').allInnerTexts();
-  assert.ok(cargas.some((c) => c !== '0%'), `alguna carga > 0: ${cargas}`);
-  await page.getByLabel('Months').selectOption('12');
+  assert.equal(await page.locator('table.capacidad thead th').count(), 2 + 8 + 1, 'persona, capacidad, 8 semanas y días sin fechas');
+  // La fila sale con el equipo; las cargas llegan cuando se han leído las requests
+  await hasta(async () => (await fila.locator('.carga').allInnerTexts()).some((c) => c !== '0%'), 'alguna carga > 0 en las 8 semanas');
+  assert.deepEqual(await page.getByLabel('Weeks').locator('option').allInnerTexts(), ['2 weeks', '4 weeks', '6 weeks', '8 weeks'], 'nunca más de 2 meses');
+  await page.getByLabel('Weeks').selectOption('4');
+  await hasta(async () => (await page.locator('table.capacidad thead th').count()) === 2 + 4 + 1, 'cuatro semanas');
+});
+
+test('equipo: el admin sin persona enlazada recibe la indicación; calendario y skills se abren', async () => {
+  await ir('#/perfil');
+  await page.getByText('not linked to anyone in the team yet').waitFor();
+  await ir('#/calendario');
+  await page.getByRole('heading', { name: 'Team calendar' }).waitFor();
+  await ir('#/skills');
+  await page.getByRole('row', { name: /Playwright/ }).waitFor();
 });
 
 test('historial, ayuda, ajustes y mi cuenta se abren', async () => {
@@ -265,6 +342,96 @@ test('el builder entra con la temporal, la cambia y solo ve lo suyo', async () =
     await fila.getByText('Estimated').waitFor();
     assert.equal(await p.getByRole('button', { name: 'Delete', exact: true }).count(), 0, 'el builder no borra requests');
   } finally { await c.close(); }
+});
+
+// Lunes de la semana que viene y su viernes, como fechas locales
+function proximaSemana() {
+  const h = new Date();
+  const lun = new Date(h.getFullYear(), h.getMonth(), h.getDate() + (8 - (h.getDay() || 7)));
+  return { lun, vie: new Date(lun.getFullYear(), lun.getMonth(), lun.getDate() + 4) };
+}
+const etiquetaDia = (d) => new RegExp(`^${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'long' })} ${d.getFullYear()}`);
+
+test('perfil: vacaciones arrastrando, guardarlas, y verlas en skills, calendario y capacidad', async () => {
+  const { c, p } = await nuevaPagina();
+  const marcados = () => p.locator('.mes-grid .dia.marcado').count();
+  const alAnio = async (lun) => { if (lun.getFullYear() !== new Date().getFullYear()) await p.getByRole('button', { name: 'Next year' }).click(); };
+  try {
+    await p.goto(BASE);
+    await p.getByLabel('Email or username').fill(EMAIL_B);
+    await p.getByLabel('Password', { exact: true }).fill('Clave-builder-1');
+    await p.getByRole('button', { name: 'Sign in' }).click();
+    await p.getByRole('heading', { name: /Hello/ }).waitFor();
+    const { lun, vie } = proximaSemana();
+    // Calendario anual: tipo Vacation (el de por defecto) y arrastre de lunes a viernes
+    await p.goto(`${BASE}/#/perfil`);
+    await p.getByRole('heading', { name: PERSONA }).waitFor();
+    await alAnio(lun);
+    await p.getByRole('button', { name: etiquetaDia(lun) }).dragTo(p.getByRole('button', { name: etiquetaDia(vie) }));
+    await hasta(async () => (await marcados()) === 5, 'cinco días marcados al arrastrar');
+    await p.getByRole('button', { name: 'Save absences' }).click();
+    await p.getByText('Absences saved').waitFor();
+    await p.reload();
+    await p.getByRole('heading', { name: PERSONA }).waitFor();
+    await alAnio(lun);
+    await hasta(async () => (await marcados()) === 5, 'las vacaciones persisten tras recargar');
+    // Clic en el primer y último día del mismo periodo lo quita (alternar); Discard lo recupera
+    await p.getByRole('button', { name: etiquetaDia(lun) }).click();
+    await p.getByRole('button', { name: etiquetaDia(vie) }).click();
+    await hasta(async () => (await marcados()) === 0, 'el periodo se quita al repetirlo');
+    await p.locator('.barra-guardar').getByRole('button', { name: 'Discard' }).click();
+    await hasta(async () => (await marcados()) === 5, 'Discard recupera lo guardado');
+    // Skills del perfil
+    await p.getByLabel('Skill to add').fill('Playwright');
+    await p.getByLabel('Level of the new skill').selectOption('3');
+    await p.getByRole('button', { name: '+ Add skill' }).click();
+    await p.getByRole('button', { name: 'Save skills' }).click();
+    await p.getByText('Skills saved').waitFor();
+    // Pestaña Skills: quién tiene Playwright, por skill y por persona
+    await p.goto(`${BASE}/#/skills`);
+    await p.getByRole('row', { name: /Playwright/ }).getByText(PERSONA).waitFor();
+    await p.getByRole('button', { name: 'By person' }).click();
+    await p.getByRole('row', { name: new RegExp(PERSONA) }).getByText('Playwright').waitFor();
+    // Calendario del equipo: la ausencia aparece en su mes
+    await p.goto(`${BASE}/#/calendario`);
+    await p.getByRole('heading', { name: 'Team calendar' }).waitFor();
+    const mes = new RegExp(`${lun.toLocaleDateString('en-GB', { month: 'long' })} ${lun.getFullYear()}`);
+    for (let i = 0; i < 14 && !(await p.getByRole('heading', { name: mes }).count()); i++) await p.getByRole('button', { name: 'Next month' }).click();
+    await p.locator('.cal-dia .aus-chip[title*="Vacation"]').first().waitFor();
+    // Capacidad semanal: esa semana la persona está fuera y se ve en el tooltip
+    await p.goto(`${BASE}/#/capacidad`);
+    await p.locator(`table.capacidad tr:has-text("${PERSONA}") .carga[title*="5 days off (Vacation)"]`).waitFor();
+  } finally { await c.close(); }
+});
+
+test('inicio: la asignación automática propone por skills y asigna con un clic', async () => {
+  await ir('#/inicio');
+  await page.getByRole('button', { name: '+ New request' }).click();
+  const m = page.getByRole('dialog', { name: 'New request' });
+  await m.getByLabel('Title').fill(TITULO_AUTO);
+  const h = new Date();
+  await m.getByLabel('Start', { exact: true }).fill(isoLocal(new Date(h.getFullYear(), h.getMonth(), h.getDate() + 30)));
+  await m.getByLabel('End', { exact: true }).fill(isoLocal(new Date(h.getFullYear(), h.getMonth(), h.getDate() + 60)));
+  await m.getByLabel('Overall estimate (days)').fill('5');
+  await m.locator('.skills-sel .chip', { hasText: 'Playwright' }).click();
+  await m.getByRole('button', { name: 'Create request' }).click();
+  await page.waitForURL(/#\/demanda\/\d+/);
+  assert.equal(await page.getByLabel('Status').inputValue(), 'new');
+  await ir('#/inicio');
+  const fila = page.locator('.auto-asignar .propuesta', { hasText: TITULO_AUTO });
+  await fila.getByText('Ready').waitFor();
+  await fila.getByText(PERSONA).waitFor();
+  await fila.getByRole('button', { name: 'Assign' }).click();
+  await page.getByText('1 request assigned').waitFor();
+  await hasta(async () => (await page.locator('.auto-asignar .propuesta', { hasText: TITULO_AUTO }).count()) === 0, 'la propuesta desaparece al asignar');
+  await ir('#/demandas');
+  // La lista recuerda en la sesión los filtros de pruebas anteriores
+  const limpiar = page.getByRole('button', { name: /Clear filters/ });
+  if (await limpiar.count()) await limpiar.click();
+  await page.getByRole('link', { name: TITULO_AUTO }).click();
+  await page.waitForURL(/#\/demanda\/\d+/);
+  await hasta(async () => (await page.getByLabel('Status').inputValue()) === 'assigned', 'la request pasa a Assigned');
+  assert.match(await page.locator('table.equipo-t tbody tr').first().getByLabel('What to do').inputValue(), /Auto-assigned: Playwright/);
 });
 
 test('cerrar sesión vuelve al login', async () => {
