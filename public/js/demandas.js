@@ -1,10 +1,11 @@
 // Demandas: filtros, lista, Kanban, Gantt, capacidad, ficha y alta (también desde audio con IA).
-import { html, useState, useEffect, useRef } from '/vendor/preact-htm.js';
+import { html, useState, useEffect, useLayoutEffect } from '/vendor/preact-htm.js';
+import { leeBorrador, guardaBorrador, borraBorrador, cuandoBorrador } from './borrador.js';
 import {
   api, toast, useAsync, ir, fecha, eur, dias, hoyISO, leeBase64, ESTADOS, estadoNombre, TIPOS, tipoNombre, PRIO_EN, ORDEN_PRIO,
   BadgePrio, BadgeTipo, ICONOS, rolNombre, sugierePrioridad,
 } from './util.js';
-import { useDictado, vozSoportada } from './voz.js';
+import { NuevaDemanda, VariasDemandas } from './alta.js';
 import { sinT, pasa, isoD, aFecha, fechasLinea, resumenInicio, kpisInicio, lunesDe, semanasDesde, numeroSemana, cargaSemanal, cargaEquipoSemana } from './calculos.js';
 import { tipoAusencia } from './ausencias.js';
 import { useAusencias, AutoAsignar } from './equipo.js';
@@ -84,18 +85,57 @@ export function Filtros({ f, setF, cat, sinEstado, me, pagina, extra, onExtra })
 }
 
 const iniciales = (n) => String(n || '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+// Una persona por avatar aunque tenga varias líneas; el título dice qué hace en cada una
+function personasUnicas(d) {
+  const m = new Map();
+  for (const p of d.personas) {
+    const x = m.get(p.persona_id) || { nombre: p.nombre, lineas: [] };
+    x.lineas.push(p.funcion || p.agencia_id || 'general');
+    m.set(p.persona_id, x);
+  }
+  return [...m.values()];
+}
 function Equipo({ d }) {
   if (!d.personas.length) return html`<span class="muted small">—</span>`;
-  return html`<span class="avatares">${d.personas.slice(0, 4).map((p) => html`<span class="avatar mini" title=${`${p.nombre}${p.funcion ? ` · ${p.funcion}` : ''}`}>${iniciales(p.nombre)}</span>`)}${d.personas.length > 4 ? html`<span class="small muted">+${d.personas.length - 4}</span>` : ''}</span>`;
+  const gente = personasUnicas(d);
+  const titulo = (p) => `${p.nombre}${p.lineas.length > 1 ? ` · ${p.lineas.length} lines` : ''}: ${p.lineas.join(' · ')}`;
+  return html`<span class="avatares">${gente.slice(0, 4).map((p) => html`<span class="avatar mini" title=${titulo(p)}>${iniciales(p.nombre)}</span>`)}${gente.length > 4 ? html`<span class="small muted">+${gente.length - 4}</span>` : ''}
+    ${d.personas.length > gente.length ? html`<span class="small muted" title="Lines of work (agencies or tasks)">${d.personas.length} lines</span>` : ''}</span>`;
+}
+// Nombre corto de una agencia para las etiquetas: sin lo que va entre paréntesis ni después de «·»
+const nombreCorto = (a) => String(a?.nombre || '').replace(/\s*\(.*?\)\s*/g, ' ').split(' · ')[0].trim();
+// Agencias de la request (las elegidas y las de sus líneas) como etiquetas. Si las llevan personas distintas,
+// cada etiqueta lleva las iniciales de quien la hace; si todas son de la misma persona, no se repite. Más de MAX_TAGS: «+N».
+const MAX_TAGS = 3;
+export function agenciasConPersonas(d) {
+  const ids = [...new Set([...(d.agencias || []), ...d.personas.map((p) => p.agencia_id).filter(Boolean)])];
+  const quien = (id) => [...new Set(d.personas.filter((p) => p.agencia_id === id).map((p) => p.nombre))];
+  const lista = ids.map((id) => ({ id, personas: quien(id) }));
+  const distintas = new Set(lista.flatMap((x) => x.personas)).size > 1;
+  return { lista, distintas };
+}
+function TagsAgencias({ d, cat }) {
+  const { lista, distintas } = agenciasConPersonas(d);
+  if (!lista.length) return '';
+  const visibles = lista.length > MAX_TAGS ? lista.slice(0, MAX_TAGS - 1) : lista;
+  const resto = lista.slice(visibles.length);
+  const ag = (id) => cat.agencias.find((a) => a.id === id) || { nombre: id };
+  return html`<div class="tags-ag">${visibles.map((x) => html`<span class="tag-ag" title=${`${ag(x.id).nombre}${x.personas.length ? ` · ${x.personas.join(', ')}` : ''}`}>
+      ${nombreCorto(ag(x.id))}${distintas && x.personas.length ? html`<span class="ini">${x.personas.map(iniciales).join(' ')}</span>` : ''}</span>`)}
+    ${resto.length > 0 && html`<span class="tag-ag" title=${resto.map((x) => ag(x.id).nombre).join(', ')}>+${resto.length}</span>`}</div>`;
 }
 
 function useDemandas(archivadas = false) {
   return useAsync(() => api(`demandas?archivadas=${archivadas ? 1 : 0}`), [archivadas]);
 }
 
-function Cabecera({ titulo, children, onNueva }) {
+// Cabecera de las páginas de requests: «+ New request» y «Several from a text» (abre su propia ventana y recarga al terminar)
+function Cabecera({ titulo, children, onNueva, me, cat, recargaCat, onRecarga }) {
+  const [varias, setVarias] = useState(false);
   return html`<div class="row" style="margin-bottom:12px"><h1 style="margin:0">${titulo}</h1><span class="spacer"></span>${children}
-    <button class="primary" onClick=${onNueva}>+ New request</button></div>`;
+    <button onClick=${() => setVarias(true)} title="Paste an email or notes with several requests and create them all at once">✦ Several from a text</button>
+    <button class="primary" onClick=${onNueva}>+ New request</button></div>
+    ${varias && html`<${VariasDemandas} me=${me} cat=${cat} recargaCat=${recargaCat} onClose=${() => setVarias(false)} onHechas=${() => { setVarias(false); onRecarga?.(); }} />`}`;
 }
 
 // ---------- Lista ----------
@@ -115,7 +155,7 @@ export function Lista({ me, cat, recargaCat }) {
   const costes = me.permisos.costes;
   const total = l.reduce((s, d) => s + (d.coste?.total || 0), 0);
   return html`
-    <${Cabecera} titulo=${arch ? 'Archived requests' : 'Requests'} onNueva=${() => setNueva(true)}>
+    <${Cabecera} titulo=${arch ? 'Archived requests' : 'Requests'} onNueva=${() => setNueva(true)} me=${me} cat=${cat} recargaCat=${recargaCat} onRecarga=${reload}>
       <label class="chk"><input type="checkbox" checked=${arch} onChange=${(e) => setArch(e.target.checked)} /> Show archived</label>
       <select aria-label="Sort by" value=${orden} onChange=${(e) => setOrden(e.target.value)} style="width:auto">
         <option value="actualizado">Sort: last updated</option><option value="prioridad">Sort: priority</option><option value="fin">Sort: end date</option>${costes && html`<option value="coste">Sort: cost</option>`}</select>
@@ -136,7 +176,7 @@ export function Lista({ me, cat, recargaCat }) {
         <td><${Equipo} d=${d} /></td>
         <td class="small">${dias(d.jornadas)}</td>
         ${costes && html`<td class="small">${eur(d.coste?.total)}${d.coste?.faltan_tarifas ? html` <span class="badge warn" title="Some people have no rate">rates?</span>` : ''}</td>`}
-        <td class="small">${d.agencias.length || '—'}</td></tr>`)}
+        <td class="small">${agenciasConPersonas(d).lista.length ? html`<${TagsAgencias} d=${d} cat=${cat} />` : '—'}</td></tr>`)}
       ${!l.length && html`<tr><td colspan="11" class="muted">No requests with these filters.</td></tr>`}</tbody></table>
     </div>
     ${nueva && html`<${NuevaDemanda} me=${me} cat=${cat} recargaCat=${recargaCat} onClose=${() => setNueva(false)} onCreada=${(id) => { setNueva(false); reload(); ir(`#/demanda/${id}`); }} />`}`;
@@ -161,18 +201,18 @@ export function Kanban({ me, cat, recargaCat }) {
     await reload(); setLocal((x) => { const n = { ...x }; delete n[id]; return n; });
   }
   return html`
-    <${Cabecera} titulo="Kanban" onNueva=${() => setNueva(true)}>
+    <${Cabecera} titulo="Kanban" onNueva=${() => setNueva(true)} me=${me} cat=${cat} recargaCat=${recargaCat} onRecarga=${reload}>
       <span class="small muted">Drag a card to change its status. People assigned can move their own requests.</span>
     <//>
     <${Filtros} f=${f} setF=${setF} cat=${cat} sinEstado me=${me} pagina="kanban" />
-    <div class="kanban k5">
+    <div class=${`kanban k${ESTADOS.length}`}>
       ${ESTADOS.map(([col, nombre]) => {
         const items = l.filter((d) => (local[d.id] || d.estado) === col);
         return html`<div class=${`col${over === col ? ' drop' : ''}`}
             onDragOver=${(e) => { e.preventDefault(); if (over !== col) setOver(col); }} onDragLeave=${(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
             onDrop=${(e) => { e.preventDefault(); setOver(null); mover(Number(e.dataTransfer.getData('text/plain')), col); }}>
           <h3><span class=${`dot e-${col}`}></span><span>${nombre}</span><span class="badge gris">${items.length}</span></h3>
-          <div class="cards">${items.map((d) => html`<${Tarjeta} key=${d.id} d=${d} me=${me} onMover=${mover} />`)}
+          <div class="cards">${items.map((d) => html`<${Tarjeta} key=${d.id} d=${d} me=${me} cat=${cat} onMover=${mover} />`)}
             ${!items.length && html`<div class="hueco">Drop here</div>`}</div>
         </div>`;
       })}
@@ -187,11 +227,10 @@ function DatosTarjeta({ d, me }) {
     ${d.fecha_fin && html`<span class=${vencida ? 'bad-t' : ''}>→ ${fecha(d.fecha_fin)}</span>`}
     ${d.jornadas ? html`<span>${dias(d.jornadas)}</span>` : ''}
     ${me.permisos.costes && d.coste?.total ? html`<span>${eur(d.coste.total)}</span>` : ''}
-    ${d.agencias.length ? html`<span class="badge gris" title="Agencies">${d.agencias.length} ag.</span>` : ''}
     ${d.n_adjuntos ? html`<span class="small muted">📎${d.n_adjuntos}</span>` : ''}
   </div>`;
 }
-function Tarjeta({ d, me, onMover }) {
+function Tarjeta({ d, me, cat, onMover }) {
   const sinEstimar = d.estado === 'assigned' ? d.personas.filter((p) => !p.estimado).length : 0;
   return html`<div class=${`card p-${(d.prioridad || '').toLowerCase()} tc-${d.tipo}`} draggable="true"
       onDragStart=${(e) => { e.dataTransfer.setData('text/plain', String(d.id)); e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('levantada'); }}
@@ -200,6 +239,7 @@ function Tarjeta({ d, me, onMover }) {
     <div class="m"><${BadgeTipo} t=${d.tipo} />${['Crítica', 'Alta'].includes(d.prioridad) && html`<${BadgePrio} p=${d.prioridad} />`}${d.criticidad === 'Alta' && html`<span class="badge bad">Critical impact</span>`}</div>
     ${d.cliente && html`<div class="m cliente-m"><span>${d.cliente}</span>${d.proyecto && html`<span>· ${d.proyecto}</span>`}</div>`}
     <${DatosTarjeta} d=${d} me=${me} />
+    <${TagsAgencias} d=${d} cat=${cat} />
     ${sinEstimar > 0 && html`<div class="m"><span class="badge warn">${sinEstimar} to estimate</span></div>`}
     <div class="m" style="margin-top:6px"><${Equipo} d=${d} /><span class="spacer"></span>
       <select class="mover" aria-label=${`Move “${d.titulo}” to`} value="" onClick=${(e) => e.stopPropagation()} onChange=${(e) => { const v = e.target.value; e.target.value = ''; if (v) onMover(d.id, v); }}>
@@ -272,12 +312,12 @@ export function Gantt({ me, cat, recargaCat }) {
     cuerpo = html`${cab(`${conFechas.length} requests with dates`)}
       ${conFechas.map((d) => html`<div class="g-fila" key=${d.id}>
         <div class="g-lbl"><a href=${`#/demanda/${d.id}`}>${d.titulo}</a><span class="small muted">${[d.cliente, estadoNombre(d.estado)].filter(Boolean).join(' · ')}</span></div>
-        <${Barra} e=${e} a=${d.fecha_inicio} b=${d.fecha_fin} d=${d} texto=${d.personas.map((p) => iniciales(p.nombre)).join(' ')}
-          titulo=${`${d.titulo} · ${tipoNombre(d.tipo)} · ${fecha(d.fecha_inicio) || '?'} → ${fecha(d.fecha_fin) || '?'}${d.personas.length ? ` · ${d.personas.map((p) => p.nombre).join(', ')}` : ''}`} /></div>`)}
+        <${Barra} e=${e} a=${d.fecha_inicio} b=${d.fecha_fin} d=${d} texto=${personasUnicas(d).map((p) => iniciales(p.nombre)).join(' ')}
+          titulo=${`${d.titulo} · ${tipoNombre(d.tipo)} · ${fecha(d.fecha_inicio) || '?'} → ${fecha(d.fecha_fin) || '?'}${d.personas.length ? ` · ${personasUnicas(d).map((p) => p.nombre).join(', ')}` : ''}`} /></div>`)}
       ${!conFechas.length && html`<p class="muted" style="padding:12px">No requests with dates and these filters.</p>`}`;
   }
   return html`
-    <${Cabecera} titulo="Gantt" onNueva=${() => setNueva(true)}>
+    <${Cabecera} titulo="Gantt" onNueva=${() => setNueva(true)} me=${me} cat=${cat} recargaCat=${recargaCat} onRecarga=${reload}>
       <div class="seg" role="group" aria-label="Rows">
         <button aria-pressed=${modo === 'persona'} onClick=${() => setModo('persona')}>By person</button>
         <button aria-pressed=${modo === 'demanda'} onClick=${() => setModo('demanda')}>By request</button></div>
@@ -367,7 +407,7 @@ function useSectorFamily(cli, clienteId) {
   useEffect(() => { if (cli) { setSector(cli.sector || ''); setFamily(cli.client_family || ''); } }, [clienteId]);
   return { sector, setSector, family, setFamily };
 }
-function CamposCliente({ v, set, cat, recargaCat, puedeMaestros, conCuenta = true }) {
+export function CamposCliente({ v, set, cat, recargaCat, puedeMaestros, conCuenta = true }) {
   const cli = cat.clientes.find((c) => c.id === Number(v.cliente_id));
   const { sector, setSector, family, setFamily } = useSectorFamily(cli, v.cliente_id);
   const [alta, setAlta] = useState(null);
@@ -446,7 +486,7 @@ export function AltaRapida({ tipo, cat, cliente, sector, family, onClose, onCrea
 }
 
 // ---------- Agencias (chips agrupadas por dominio) ----------
-function SelectorAgencias({ sel, onCambia, cat, disabled }) {
+export function SelectorAgencias({ sel, onCambia, cat, disabled }) {
   const dominios = unicos(cat.agencias.map((a) => a.dominio));
   const alterna = (id) => onCambia(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
   return html`<div class="agencias-sel">${dominios.map((dm) => html`<div><div class="small muted">${dm}</div><div class="chips">
@@ -455,7 +495,7 @@ function SelectorAgencias({ sel, onCambia, cat, disabled }) {
 }
 
 // ---------- Skills que pide la request (las usa la asignación automática) ----------
-function SelectorSkills({ sel, onCambia, cat, disabled }) {
+export function SelectorSkills({ sel, onCambia, cat, disabled }) {
   const alterna = (id) => onCambia(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
   const lista = cat.skills.filter((s) => s.activo || sel.includes(s.id));
   const gente = (id) => cat.persona_skills.filter((x) => x.skill_id === id && cat.personas.some((p) => p.id === x.persona_id && p.activo)).length;
@@ -484,7 +524,7 @@ function SelectorContactos({ sel, onCambia, cat, etiqueta, puedeMaestros, area }
 
 // ---------- Líneas: quién hace qué agencia o trabajo, con su estimación ----------
 // Quien puede asignar edita todas las líneas y se guardan con la request. Cada persona asignada estima la suya con «Save my estimate».
-const LINEA_VACIA = { persona_id: '', agencia_id: '', funcion: '', jornadas: null, dedicacion: null, inicio: '', fin: '' };
+export const LINEA_VACIA = { persona_id: '', agencia_id: '', funcion: '', jornadas: null, dedicacion: null, inicio: '', fin: '' };
 const aLinea = (p) => ({ id: p.id, persona_id: p.persona_id, agencia_id: p.agencia_id || '', funcion: p.funcion || '', jornadas: p.jornadas, dedicacion: p.dedicacion, inicio: p.inicio || '', fin: p.fin || '' });
 // Lo que estima la persona de una línea: si cambia respecto a lo guardado, puede guardar su estimación
 const firmaEstimacion = (x) => { const y = aLinea(x); return JSON.stringify([y.jornadas, y.dedicacion, y.inicio, y.fin, y.funcion]); };
@@ -543,7 +583,7 @@ function AccionesLineas({ v, filas, set, cat, me }) {
       onClick=${() => set({ personas: [...filas, ...sinLinea.map((a) => ({ ...LINEA_VACIA, agencia_id: a }))] })}>+ One line per selected agency</button>`}
     ${!cat.personas.length && html`<span class="small muted">${me.admin ? html`Add your team in <a href="#/maestros/personas">Lists › Team</a>.` : 'The admin has not added the team yet.'}</span>`}</div>`;
 }
-function LineasDemanda({ v, set, cat, me, coste, original, onEstimada, nueva }) {
+export function LineasDemanda({ v, set, cat, me, coste, original, onEstimada, nueva }) {
   const filas = v.personas || [];
   const asignar = me.permisos.asignar;
   async function estimaMia(p) {
@@ -593,18 +633,35 @@ function estadoFicha(data, v, me) {
   const bloqueado = soloLineas && !me.permisos.asignar;
   return { cambiado, editable, bloqueado };
 }
+// Cambios sin guardar de una ficha: se guardan como borrador en el navegador y se recuperan al volver a abrirla,
+// siempre que nadie la haya cambiado entretanto (si no, se descartan para no pisar lo nuevo)
+function useFichaConBorrador(id, data) {
+  const clave = `nicoleBorradorFicha_${id}`;
+  const [v, setV] = useState(null);
+  const [recuperado, setRecuperado] = useState(null);
+  useEffect(() => {
+    if (!data) return;
+    const b = leeBorrador(clave);
+    if (b && b.base === data.actualizado && b.v) { setV(b.v); setRecuperado(b); }
+    else { borraBorrador(clave); setV(aForm(data)); setRecuperado(null); }
+  }, [data]);
+  useLayoutEffect(() => {
+    if (!data || !v) return;
+    guardaBorrador(clave, JSON.stringify(aForm(data)) !== JSON.stringify(v) ? { v, base: data.actualizado } : null);
+  }, [v]);
+  return { v, setV, recuperado, borra: () => borraBorrador(clave) };
+}
 export function Demanda({ id, me, cat, recargaCat }) {
   const { data, error, reload } = useAsync(() => api(`demandas/${id}`), [id]);
-  const [v, setV] = useState(null);
+  const { v, setV, recuperado, borra } = useFichaConBorrador(id, data);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (data) setV(aForm(data)); }, [data]);
   if (error) return html`<div class="panel"><h2>Cannot open this request</h2><p>${error.message}</p><a href="#/demandas">Back to requests</a></div>`;
   if (!v) return html`<p class="cargando">Loading…</p>`;
   const set = (o) => setV((x) => ({ ...x, ...o }));
   const st = estadoFicha(data, v, me);
   async function guardar() {
     setBusy(true);
-    try { await api(`demandas/${id}`, { method: 'PUT', body: cuerpoGuardado(v, me.permisos) }); toast('Saved'); await reload(); } catch (x) { toast(x.message, true); }
+    try { await api(`demandas/${id}`, { method: 'PUT', body: cuerpoGuardado(v, me.permisos) }); borra(); toast('Saved'); await reload(); } catch (x) { toast(x.message, true); }
     setBusy(false);
   }
   const p = { data, v, set, me, cat, st, editable: st.editable };
@@ -629,7 +686,7 @@ export function Demanda({ id, me, cat, recargaCat }) {
         <${PanelHistorial} eventos=${data.eventos} />
       </div>
     </div>
-    ${st.cambiado && !st.bloqueado && html`<div class="barra-guardar"><span>You have unsaved changes</span><button onClick=${() => setV(aForm(data))}>Discard</button><button class="primary" disabled=${busy} onClick=${guardar}>Save changes</button></div>`}`;
+    ${st.cambiado && !st.bloqueado && html`<div class="barra-guardar"><span>${recuperado ? `Unsaved changes from your last visit (${cuandoBorrador(recuperado)}) restored` : 'You have unsaved changes (kept as a draft in this browser)'}</span><button onClick=${() => setV(aForm(data))}>Discard</button><button class="primary" disabled=${busy} onClick=${guardar}>Save changes</button></div>`}`;
 }
 
 function CabeceraFicha({ id, data, v, set, me, st, busy, guardar, reload }) {
@@ -748,131 +805,6 @@ function Adjuntos({ d, cat, onCambio }) {
   </section>`;
 }
 
-// ---------- Alta de una demanda (formulario o desde audio / notas con IA) ----------
-const VACIA = { titulo: '', tipo: 'poc', prioridad: '', criticidad: '', cliente_id: '', proyecto_id: '', manager_id: '', pais: '', sponsor: '', descripcion: '', beneficio: '', tecnologias: '',
-  cuenta_cargo: '', importe: '', esfuerzo_estimado: '', fecha_inicio: '', fecha_fin: '', notas: '', agencias: [], skills: [], personas: [] };
-export function NuevaDemanda({ me, cat, recargaCat, onClose, onCreada, deAudio }) {
-  const [v, setV] = useState(VACIA);
-  const [busy, setBusy] = useState(false);
-  const [ia, setIa] = useState(false);
-  const [prioManual, setPrioManual] = useState(false);
-  const set = (o) => setV((x) => ({ ...x, ...o }));
-  const cli = cat.clientes.find((x) => x.id === Number(v.cliente_id));
-  const sugerida = sugierePrioridad(cli, v.pais, cat.reglas_prioridad);
-  useEffect(() => { if (!prioManual && sugerida) set({ prioridad: sugerida }); }, [sugerida]);
-  async function crear(e) {
-    e.preventDefault(); setBusy(true);
-    try {
-      const body = { ...v, origen_ia: ia };
-      body.personas = me.permisos.asignar ? v.personas.filter((p) => p.persona_id) : undefined;
-      if (!me.permisos.costes) delete body.importe;
-      const r = await api('demandas', { method: 'POST', body }); toast('Request created'); onCreada(r.id);
-    } catch (x) { toast(x.message, true); }
-    setBusy(false);
-  }
-  return html`<div class="modal-bg" onClick=${onClose}><form class="modal ancho" role="dialog" aria-modal="true" aria-labelledby="t-nueva" onClick=${(e) => e.stopPropagation()} onSubmit=${crear}>
-    <h2 id="t-nueva">New request</h2>
-    <${AsistenteIA} abierto=${deAudio} onRelleno=${(r) => { const o = {}; for (const [k, x] of Object.entries(r)) if (x !== '' && x != null && !(Array.isArray(x) && !x.length)) o[k] = x;
-      if (o.lineas) { o.personas = o.lineas.map((l) => ({ ...LINEA_VACIA, ...l })); delete o.lineas; } if (o.prioridad) setPrioManual(true); set(o); setIa(true); }} />
-    <div class="grid">
-      <label class="f req wide"><span>Title</span><input required value=${v.titulo} onInput=${(e) => set({ titulo: e.target.value })} placeholder="e.g. Set up the TDM and coverage agencies at Tuenti" /></label>
-      <label class="f req"><span>Type</span><select value=${v.tipo} onChange=${(e) => set({ tipo: e.target.value })}>${TIPOS.map(([k, n]) => html`<option value=${k}>${n}</option>`)}</select></label>
-      <label class="f"><span>Priority</span><select value=${v.prioridad} disabled=${!me.permisos.priorizar} onChange=${(e) => { setPrioManual(true); set({ prioridad: e.target.value }); }}>
-        <option value="">Suggested by the client rules</option>${cat.prioridades.map((p) => html`<option value=${p}>${PRIO_EN[p]}</option>`)}</select>
-        ${sugerida && html`<span class="small muted">Rules: ${PRIO_EN[sugerida]}${prioManual && v.prioridad !== sugerida ? html` · <button type="button" class="link" onClick=${() => { setPrioManual(false); set({ prioridad: sugerida }); }}>use it</button>` : ''}</span>`}</label>
-      <label class="f"><span>Criticality</span><select value=${v.criticidad} onChange=${(e) => set({ criticidad: e.target.value })}><option value="">—</option>${cat.criticidades.map((p) => html`<option value=${p}>${PRIO_EN[p]}</option>`)}</select></label>
-      <label class="f"><span>Technologies</span><input list="l-tecs-n" value=${v.tecnologias} onInput=${(e) => set({ tecnologias: e.target.value })} /><datalist id="l-tecs-n">${cat.tecnologias.map((t) => html`<option value=${t} />`)}</datalist></label>
-    </div>
-    <div style="margin-top:12px"><${CamposCliente} v=${v} set=${set} cat=${cat} recargaCat=${recargaCat} puedeMaestros=${me.permisos.maestros} /></div>
-    <div class="grid" style="margin-top:12px">
-      <label class="f wide"><span>Description</span><textarea rows="4" value=${v.descripcion} onInput=${(e) => set({ descripcion: e.target.value })}></textarea></label>
-      <label class="f wide"><span>Expected benefit</span><textarea rows="2" value=${v.beneficio} onInput=${(e) => set({ beneficio: e.target.value })}></textarea></label>
-      <label class="f"><span>Start</span><input type="date" value=${v.fecha_inicio} onInput=${(e) => set({ fecha_inicio: e.target.value })} /></label>
-      <label class="f"><span>End</span><input type="date" value=${v.fecha_fin} onInput=${(e) => set({ fecha_fin: e.target.value })} /></label>
-      <label class="f"><span>Overall estimate (days)</span><input type="number" min="0" step="0.5" value=${v.esfuerzo_estimado} onInput=${(e) => set({ esfuerzo_estimado: e.target.value })} /></label>
-      ${me.permisos.costes && html`<label class="f"><span>Opportunity value (€)</span><input type="number" min="0" value=${v.importe} onInput=${(e) => set({ importe: e.target.value })} /></label>`}
-      ${v.notas && html`<label class="f wide"><span>Notes</span><textarea rows="2" value=${v.notas} onInput=${(e) => set({ notas: e.target.value })}></textarea></label>`}
-    </div>
-    <div style="margin-top:12px"><div class="small muted" style="margin-bottom:4px">Agencies</div><${SelectorAgencias} sel=${v.agencias} onCambia=${(l) => set({ agencias: l })} cat=${cat} /></div>
-    <div style="margin-top:12px"><div class="small muted" style="margin-bottom:4px">Skills needed (for the automatic assignment)</div><${SelectorSkills} sel=${v.skills} onCambia=${(l) => set({ skills: l })} cat=${cat} /></div>
-    ${me.permisos.asignar && html`<div style="margin-top:12px"><div class="small muted" style="margin-bottom:4px">Who does what (each person gets an alert to estimate their line)</div>
-      <${LineasDemanda} v=${v} set=${set} cat=${cat} me=${me} nueva /></div>`}
-    <p class="small muted">People to inform, other contacts and attachments are added once it is created.</p>
-    <div class="row acciones-modal"><span class="spacer"></span><button type="button" onClick=${onClose}>Cancel</button><button class="primary" type="submit" disabled=${busy || !v.titulo.trim()}>${busy ? 'Creating…' : 'Create request'}</button></div>
-  </form></div>`;
-}
-
-// Grabación con el micrófono y transcripción en el servidor (Whisper); el texto se añade al del asistente
-function useAudioIA(onTexto) {
-  const [busy, setBusy] = useState('');
-  const [grabando, setGrabando] = useState(null);
-  const rec = useRef(null);
-  useEffect(() => () => { try { rec.current?.stop(); } catch { /* la grabación ya estaba parada */ } }, []);
-  async function transcribe(blob) {
-    if (blob.size > 25 * 1024 * 1024) return toast('Audio too long: keep it under 25 MB (about 25 minutes)', true);
-    setBusy('audio');
-    try { const r = await api('ia/transcribir', { method: 'POST', body: { audio: await leeBase64(blob) } }); onTexto(r.texto); toast('Audio transcribed: check it and press «Fill in with AI»'); }
-    catch (x) { toast(x.message, true); }
-    setBusy('');
-  }
-  async function graba() {
-    if (grabando) { rec.current?.stop(); return; }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream); const trozos = [];
-      mr.ondataavailable = (e) => trozos.push(e.data);
-      mr.onstop = () => { stream.getTracks().forEach((t) => t.stop()); setGrabando(null); transcribe(new Blob(trozos, { type: mr.mimeType || 'audio/webm' })); };
-      rec.current = mr; mr.start(); setGrabando(Date.now());
-    } catch { toast('Microphone access was blocked: allow it in the browser and try again', true); }
-  }
-  return { busy, setBusy, grabando, graba, transcribe };
-}
-// Qué IA hay disponible, o por qué no
-function EstadoIA({ ia }) {
-  if (!ia) return '';
-  if (!ia.activa) return html`<p class="small aviso-ia">The admin has switched the AI assistant off. Fill in the form by hand.</p>`;
-  if (!ia.texto) return html`<p class="small aviso-ia">The AI is not available right now. Fill in the form by hand.</p>`;
-  const proveedor = ia.proveedor === 'cloudflare' ? 'Free AI from Cloudflare (open model; your data is not used for training).' : 'AI: Claude Haiku.';
-  return html`<p class="small muted">${proveedor}${ia.quedan != null ? ` ${ia.quedan} AI uses left today.` : ''}</p>`;
-}
-function BotonesAudio({ audio, sinAudio, dict }) {
-  const { busy, grabando, graba, transcribe } = audio;
-  const subir = (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) transcribe(f); };
-  return html`
-    ${typeof MediaRecorder !== 'undefined' && html`<button type="button" class=${grabando ? 'grabando' : ''} disabled=${busy || sinAudio} onClick=${graba}>${grabando ? '■ Stop and transcribe' : html`${ICONOS.mic} Record`}</button>`}
-    <label class=${`btn${sinAudio ? ' disabled' : ''}`} title="Upload a voice note or a meeting recording (mp3, m4a, wav, webm…; up to 25 MB)">
-      ${busy === 'audio' ? 'Transcribing…' : '⬆ Upload audio'}<input type="file" accept="audio/*,video/mp4,video/webm" hidden disabled=${busy || sinAudio} onChange=${subir} /></label>
-    ${vozSoportada && html`<button type="button" onClick=${() => (dict.escuchando ? dict.parar() : dict.iniciar('es-ES'))}>${dict.escuchando ? '■ Stop dictating' : 'Dictate'}</button>`}`;
-}
-const anade = (x, t, sep) => [x, t].filter(Boolean).join(sep);
-function AsistenteIA({ onRelleno, abierto }) {
-  const [texto, setTexto] = useState('');
-  const [ia, setIa] = useState(null);
-  useEffect(() => { api('ia/estado').then(setIa).catch(() => setIa({ texto: false, audio: false })); }, []);
-  const audio = useAudioIA((t) => setTexto((x) => anade(x, t, '\n\n')));
-  const dict = useDictado((t) => setTexto((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${t}`));
-  async function rellenar() {
-    audio.setBusy('ia');
-    try { onRelleno(await api('ia/demanda', { method: 'POST', body: { texto } })); toast('Filled in by the AI: review it before creating'); }
-    catch (x) { toast(x.message, true); }
-    audio.setBusy('');
-  }
-  const sinTexto = ia && !ia.texto;
-  return html`<details class="asistente" open=${abierto !== false}>
-    <summary>✦ Create it from audio or notes <span class="small muted">record a voice note, upload an audio, dictate or paste an email</span></summary>
-    <${EstadoIA} ia=${ia} />
-    <textarea rows="4" value=${texto} onInput=${(e) => setTexto(e.target.value)} aria-label="Text for the AI"
-      placeholder="e.g. «Juan from BBVA Holding wants a PoC of the test data agency for GSD, start in January, about 30 days, Playwright and GenAI. Inform Sergio.»"></textarea>
-    ${dict.provisional && html`<p class="small muted">… ${dict.provisional}</p>`}
-    ${dict.error && html`<p class="small bad-t">${dict.error}</p>`}
-    <div class="row" style="gap:6px;flex-wrap:wrap">
-      <${BotonesAudio} audio=${audio} sinAudio=${ia && !ia.audio} dict=${dict} />
-      <span class="spacer"></span>
-      <button type="button" class="primary" disabled=${!!audio.busy || texto.trim().length < 20 || sinTexto} onClick=${rellenar}>${audio.busy === 'ia' ? 'Thinking…' : '✦ Fill in with AI'}</button>
-    </div>
-  </details>`;
-}
-
 // ---------- Inicio ----------
 export function Inicio({ me, cat, recargaCat }) {
   const { data, reload } = useDemandas(false);
@@ -890,7 +822,8 @@ export function Inicio({ me, cat, recargaCat }) {
       <${AcabanPronto} acaban=${r.acaban} />
       <${Actividad} eventos=${ev.data} />
     </div>
-    ${nueva && html`<${NuevaDemanda} me=${me} cat=${cat} recargaCat=${recargaCat} deAudio=${nueva === 'audio'} onClose=${() => setNueva(null)} onCreada=${(id) => { setNueva(null); ir(`#/demanda/${id}`); }} />`}`;
+    ${nueva === 'varias' && html`<${VariasDemandas} me=${me} cat=${cat} recargaCat=${recargaCat} onClose=${() => setNueva(null)} onHechas=${() => { setNueva(null); reload(); ev.reload(); }} />`}
+    ${nueva && nueva !== 'varias' && html`<${NuevaDemanda} me=${me} cat=${cat} recargaCat=${recargaCat} onClose=${() => setNueva(null)} onCreada=${(id) => { setNueva(null); ir(`#/demanda/${id}`); }} />`}`;
 }
 
 function HeroInicio({ me, r, cargado, setNueva }) {
@@ -905,7 +838,8 @@ function HeroInicio({ me, r, cargado, setNueva }) {
       <p class="hero-sub">${cargado ? resumen : 'Reading the innovation pipeline…'}</p>
       <div class="row hero-acc">
         <button class="primary" onClick=${() => setNueva('form')}>+ New request</button>
-        <button onClick=${() => setNueva('audio')}>${ICONOS.mic} From audio</button>
+        <button onClick=${() => setNueva('audio')}>${ICONOS.mic} From audio or text</button>
+        <button onClick=${() => setNueva('varias')}>✦ Several from a text</button>
         <a class="btn" href="#/gantt">Gantt</a><a class="btn" href="#/kanban">Kanban</a>
       </div>
     </div>

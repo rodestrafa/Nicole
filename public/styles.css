@@ -31,6 +31,8 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
+/* Evita que el gesto de dos dedos del trackpad (Mac) vaya atrás en el historial al desplazarse en horizontal (Chrome, Edge, Firefox) */
+html, body { overscroll-behavior-x: none; }
 a { color: var(--brand); text-decoration: none; }
 a:hover { text-decoration: underline; }
 h1, h2, h3 { margin: 0 0 .6em; line-height: 1.25; letter-spacing: -.01em; }
@@ -670,8 +672,9 @@ button.icono.ayuda-btn { display: inline-flex; align-items: center; justify-cont
 .badge.tipo.t-demo { --tc: var(--t-demo); } .badge.tipo.t-ensenar_agencia { --tc: var(--t-ensenar_agencia); } .badge.tipo.t-mejora { --tc: var(--t-mejora); }
 .badge.tipo.t-soporte { --tc: var(--t-soporte); } .badge.tipo.t-formacion { --tc: var(--t-formacion); } .badge.tipo.t-asesoria { --tc: var(--t-asesoria); }
 .badge.tipo.t-charla { --tc: var(--t-charla); } .badge.tipo.t-boletin { --tc: var(--t-boletin); }
-.dot.e-new { background: var(--info); } .dot.e-assigned { background: var(--warn); } .dot.e-planned { background: var(--brand); } .dot.e-progress { background: var(--c-sugerido); } .dot.e-done { background: var(--ok); }
+.dot.e-new { background: var(--info); } .dot.e-assigned { background: var(--warn); } .dot.e-planned { background: var(--brand); } .dot.e-progress { background: var(--c-sugerido); } .dot.e-standby { background: var(--c-apagado); } .dot.e-done { background: var(--ok); }
 .kanban.k5 { grid-template-columns: repeat(5, minmax(210px, 1fr)); }
+.kanban.k6 { grid-template-columns: repeat(6, minmax(170px, 1fr)); }
 .card.tc-poc, .card[class*=" tc-"] { box-shadow: inset 0 3px 0 var(--tc, transparent), var(--shadow); }
 .card .cliente-m { color: var(--muted); font-size: 12px; gap: 4px; }
 .avatares { display: inline-flex; align-items: center; }
@@ -738,6 +741,7 @@ tr.detalle td { background: var(--panel-2); }
 .home-panel h2 svg { width: 16px; height: 16px; vertical-align: -2px; }
 @media (max-width: 760px) {
   .kanban.k5 { grid-template-columns: repeat(5, 84vw); }
+  .kanban.k6 { grid-template-columns: repeat(6, 84vw); }
   .gantt .g-fila { grid-template-columns: 150px minmax(480px, 1fr); }
 }
 .equipo-t { min-width: 980px; }
@@ -811,3 +815,15 @@ a.chip-persona:hover { border-color: var(--brand); text-decoration: none; }
 .auto-asignar { border-left: 4px solid var(--brand); }
 .propuestas { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
 .propuesta { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2); display: grid; gap: 6px; }
+
+/* ---------- v1.4.0: tags de agencias en tarjetas y lista, borrador del alta, adjuntos del alta, varias requests ---------- */
+.tags-ag { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tag-ag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; background: var(--panel-2); color: var(--text); border: 1px solid var(--line-2); white-space: nowrap; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.tag-ag .ini { font-weight: 700; color: var(--muted); }
+.aviso-borrador { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin: 0 0 12px; border-radius: var(--r-sm); background: var(--brand-soft); font-size: 13px; }
+.adj-alta { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.adj-alta li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.alta-cliente { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin-top: 8px; border-radius: var(--r-sm); border: 1px dashed var(--line-2); font-size: 13px; }
+.varias-lista { display: grid; gap: 8px; margin: 10px 0; max-height: 52vh; overflow: auto; }
+.varias-lista .item { display: grid; grid-template-columns: auto 1fr; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2); }
+.varias-lista .item input[type="text"] { font-weight: 600; }

@@ -12,6 +12,8 @@ const EMAIL_B = 'builder.ui@nttdata.com';
 const PERSONA = 'Ana Prueba';
 const TITULO = 'PoC de la prueba de interfaz';
 const TITULO_AUTO = 'Request para la asignación automática';
+const TITULO_BORRADOR = 'Request con borrador y cliente nuevo';
+const CLIENTE_NUEVO = 'Orange Belgium UI';
 const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 let navegador, page;
@@ -155,6 +157,58 @@ test('ficha: contactos y agencias', async () => {
   assert.equal(await page.locator('.agencias-sel .chip.on').count(), 1);
 });
 
+test('ficha: los cambios sin guardar se recuperan al volver (p. ej. tras ir atrás sin querer)', async () => {
+  const url = page.url();
+  await page.getByLabel('Description').fill('Cambio que no se ha guardado');
+  await page.locator('.barra-guardar').waitFor();
+  await ir('#/demandas');
+  await page.goto(url);
+  await page.getByText(/Unsaved changes from your last visit/).waitFor();
+  assert.equal(await page.getByLabel('Description').inputValue(), 'Cambio que no se ha guardado');
+  await page.locator('.barra-guardar').getByRole('button', { name: 'Discard' }).click();
+  assert.equal(await page.locator('.barra-guardar').count(), 0);
+});
+
+test('alta: borrador automático, cliente nuevo que queda en la lista y adjunto', async () => {
+  await ir('#/demandas');
+  await page.getByRole('button', { name: '+ New request' }).click();
+  let m = page.getByRole('dialog', { name: 'New request' });
+  await m.getByLabel('Title').fill(TITULO_BORRADOR);
+  await m.getByLabel('Text for the AI').fill('Notas pegadas de un email');
+  // Volver atrás (como el gesto de dos dedos del trackpad) cierra la ventana; el borrador sigue ahí
+  await ir('#/kanban');
+  await page.getByRole('button', { name: '+ New request' }).click();
+  m = page.getByRole('dialog', { name: 'New request' });
+  await m.getByText(/Draft restored/).waitFor();
+  assert.equal(await m.getByLabel('Title').inputValue(), TITULO_BORRADOR);
+  assert.equal(await m.getByLabel('Text for the AI').inputValue(), 'Notas pegadas de un email');
+  // Sin IA: el texto tal cual rellena título y descripción
+  await m.getByLabel('Text for the AI').fill('Asunto: PoC de Accessibility\nLa app nueva de clientes');
+  await m.getByRole('button', { name: 'Use the text as it is' }).click();
+  assert.equal(await m.getByLabel('Title').inputValue(), 'PoC de Accessibility');
+  assert.equal(await m.getByLabel('Description').inputValue(), 'La app nueva de clientes');
+  await m.getByLabel('Title').fill(TITULO_BORRADOR);
+  await m.getByRole('button', { name: '+ The client is not in the list' }).click();
+  await m.getByLabel('New client name').fill(CLIENTE_NUEVO);
+  await m.getByLabel('New client sector').selectOption('Telco & Media');
+  await m.locator('input[type=file][multiple]').first().setInputFiles({ name: 'alcance.txt', mimeType: 'text/plain', buffer: Buffer.from('Alcance de la PoC') });
+  await m.getByText('alcance.txt').waitFor();
+  await m.getByRole('button', { name: 'Create request' }).click();
+  await page.waitForURL(/#\/demanda\/\d+/);
+  await page.locator('.adjuntos').getByRole('link', { name: 'alcance.txt' }).waitFor();
+  await hasta(async () => (await page.getByLabel('Client / account').locator('option:checked').innerText()).includes(CLIENTE_NUEVO), 'el cliente nuevo queda elegido');
+  // El borrador se borra al crear
+  await ir('#/demandas');
+  await page.getByRole('button', { name: '+ New request' }).click();
+  m = page.getByRole('dialog', { name: 'New request' });
+  assert.equal(await m.getByLabel('Title').inputValue(), '');
+  assert.equal(await m.getByText(/Draft restored/).count(), 0);
+  await m.getByRole('button', { name: 'Close (keep draft)' }).click();
+  // Y el cliente está en Lists para siempre
+  await ir('#/maestros/clientes');
+  await page.locator('table').getByText(CLIENTE_NUEVO).waitFor();
+});
+
 test('lista: buscar, filtrar, ordenar y guardar una vista', async () => {
   await ir('#/demandas');
   await page.getByRole('link', { name: TITULO }).waitFor();
@@ -182,6 +236,15 @@ test('kanban: la tarjeta está en su columna y se mueve con el selector', async 
   await page.getByLabel(`Move “${TITULO}” to`).selectOption('progress');
   await col('In progress').getByText(TITULO).waitFor();
   assert.equal(await col('Planned').getByText(TITULO).count(), 0);
+  // Etiqueta de la agencia en la tarjeta y una sola vez cada persona
+  const tarjeta = page.locator('.kanban .card', { hasText: TITULO });
+  assert.equal(await tarjeta.locator('.tag-ag').count(), 1);
+  assert.equal(await tarjeta.locator('.avatar').count(), 1);
+  // Standby: se aparca y se retoma
+  await page.getByLabel(`Move “${TITULO}” to`).selectOption('standby');
+  await col('Standby').getByText(TITULO).waitFor();
+  await page.getByLabel(`Move “${TITULO}” to`).selectOption('progress');
+  await col('In progress').getByText(TITULO).waitFor();
 });
 
 test('gantt: por persona y por request', async () => {

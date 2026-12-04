@@ -100,6 +100,44 @@ test('crear, leer, listar y editar una request', async () => {
   assert.equal((await admin(`demandas/${ctx.dem}`)).data.titulo, 'PoC de prueba editada');
 });
 
+test('estado Standby: se aparca y se retoma', async () => {
+  assert.ok(ctx.cat.estados.includes('standby'));
+  const u = await admin(`demandas/${ctx.dem}`, { method: 'PUT', body: { estado: 'standby' } });
+  assert.equal(u.status, 200, JSON.stringify(u.data));
+  assert.equal((await admin(`demandas/${ctx.dem}`)).data.estado, 'standby');
+  assert.equal((await admin(`demandas/${ctx.dem}`, { method: 'PUT', body: { estado: 'new' } })).status, 200);
+});
+
+test('cliente y proyecto nuevos al crear una request: quedan guardados y no se duplican', async () => {
+  const nombre = `Orange Belgium ${Date.now()}`;
+  const r = await builder('demandas', { method: 'POST', body: { titulo: 'Accessibility en Orange Belgium', cliente_nuevo: { nombre, client_family: 'CEL Grupo ORANGE', sector: 'Telco & Media', pais: 'Benelux' }, proyecto_nuevo: 'App móvil' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const d = (await admin(`demandas/${r.data.id}`)).data;
+  assert.equal(d.cliente, nombre);
+  assert.equal(d.client_family, 'CEL Grupo ORANGE');
+  assert.equal(d.proyecto, 'App móvil');
+  const cat = (await admin('catalogos')).data;
+  const cli = cat.clientes.filter((c) => c.nombre === nombre);
+  assert.equal(cli.length, 1);
+  assert.equal(cli[0].origen, 'app');
+  assert.equal(d.prioridad, 'Baja', 'reglas por país (fuera de España)');
+  // Otra request con el mismo nombre (en otras mayúsculas) reutiliza el cliente y el proyecto
+  const r2 = await admin('demandas', { method: 'POST', body: { titulo: 'Segunda', cliente_nuevo: { nombre: nombre.toUpperCase() }, proyecto_nuevo: 'app MÓVIL' } });
+  const d2 = (await admin(`demandas/${r2.data.id}`)).data;
+  assert.equal(d2.cliente_id, d.cliente_id);
+  assert.equal(d2.proyecto_id, d.proyecto_id);
+  // Si ya viene un cliente elegido, el «nuevo» se ignora
+  const r3 = await admin('demandas', { method: 'POST', body: { titulo: 'Tercera', cliente_id: d.cliente_id, cliente_nuevo: { nombre: 'No debe crearse' } } });
+  assert.equal((await admin(`demandas/${r3.data.id}`)).data.cliente_id, d.cliente_id);
+  assert.ok(!(await admin('catalogos')).data.clientes.some((c) => c.nombre === 'No debe crearse'));
+  for (const id of [r.data.id, r2.data.id, r3.data.id]) await admin(`demandas/${id}`, { method: 'DELETE' });
+});
+
+test('IA de varias requests sin IA configurada: error claro, sin 500', async () => {
+  const r = await admin('ia/demandas', { method: 'POST', body: { texto: 'corto' } });
+  assert.ok([400, 429, 503].includes(r.status), `${r.status} ${JSON.stringify(r.data)}`);
+});
+
 test('validaciones de entrada', async () => {
   assert.equal((await admin('demandas', { method: 'POST', body: { tipo: 'poc' } })).status, 400);
   assert.equal((await admin('demandas', { method: 'POST', body: { titulo: 'x', tipo: 'nada' } })).status, 400);

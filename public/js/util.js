@@ -48,7 +48,7 @@ export function eur(n) {
 export const dias = (n) => (n == null || n === '' ? '—' : `${Number(n).toLocaleString('en-GB', { maximumFractionDigits: 1 })} d`);
 
 // ---------- Etiquetas ----------
-export const ESTADOS = [['new', 'New'], ['assigned', 'Assigned · to estimate'], ['planned', 'Planned'], ['progress', 'In progress'], ['done', 'Done']];
+export const ESTADOS = [['new', 'New'], ['assigned', 'Assigned · to estimate'], ['planned', 'Planned'], ['progress', 'In progress'], ['standby', 'Standby'], ['done', 'Done']];
 export const estadoNombre = (e) => (ESTADOS.find((x) => x[0] === e) || [e, e])[1];
 export const TIPOS = [['poc', 'PoC'], ['implementacion', 'Implementation'], ['investigacion', 'Research'], ['demo', 'Demo'], ['ensenar_agencia', 'Agency showcase'],
   ['mejora', 'Improvement'], ['soporte', 'Team support'], ['formacion', 'Training'], ['asesoria', 'Adoption advisory'], ['charla', 'Talk'], ['boletin', 'Newsletter']];

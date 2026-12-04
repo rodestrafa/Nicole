@@ -3,6 +3,9 @@
 
 export const sinT = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
+// Requests que ocupan al equipo: ni terminadas ni aparcadas (Standby no consume capacidad hasta que se retome)
+export const ocupa = (d) => d.estado !== 'done' && d.estado !== 'standby';
+
 // ---------- Filtros de requests ----------
 // Filtros que comparan un valor de la request con el elegido
 const FILTRO_IGUAL = {
@@ -58,7 +61,7 @@ export function cargaPersonas(demandas, personas, meses) {
   const out = {};
   for (const p of personas) out[p.id] = meses.map(() => ({ pct: 0, demandas: [] }));
   const sinPlan = {};
-  for (const d of demandas.filter((x) => x.estado !== 'done')) {
+  for (const d of demandas.filter(ocupa)) {
     for (const dp of d.personas.filter((x) => out[x.persona_id])) {
       const fl = fechasLinea(dp, d);
       if (!fl.a || !fl.b) { sinPlan[dp.persona_id] = (sinPlan[dp.persona_id] || 0) + (Number(dp.jornadas) || 0); continue; }
@@ -102,7 +105,7 @@ export function cargaSemanal(demandas, personas, semanas, ausencias = {}) {
   const out = {};
   const sinPlan = {};
   for (const p of personas) out[p.id] = dias.map((d) => celdaSemana(p, d, ausencias[p.id]));
-  for (const d of demandas.filter((x) => x.estado !== 'done')) {
+  for (const d of demandas.filter(ocupa)) {
     for (const dp of d.personas.filter((x) => out[x.persona_id])) {
       const fl = fechasLinea(dp, d);
       if (!fl.a || !fl.b) { sinPlan[dp.persona_id] = (sinPlan[dp.persona_id] || 0) + (Number(dp.jornadas) || 0); continue; }
@@ -128,7 +131,7 @@ export function cargaEquipoSemana(personas, out, i) {
 export function resumenInicio(l, personas, pendientes, hoy, ahora = new Date()) {
   const vivas = l.filter((d) => d.estado !== 'done');
   const en30 = new Date(ahora.getTime() + 30 * 864e5).toISOString().slice(0, 10);
-  const acaban = vivas.filter((d) => d.fecha_fin && d.fecha_fin <= en30).sort((a, b) => a.fecha_fin.localeCompare(b.fecha_fin));
+  const acaban = vivas.filter((d) => ocupa(d) && d.fecha_fin && d.fecha_fin <= en30).sort((a, b) => a.fecha_fin.localeCompare(b.fecha_fin));
   const curso = l.filter((d) => d.estado === 'progress');
   const per = personas.filter((p) => p.activo);
   const { out } = cargaPersonas(l, per, [new Date(ahora.getFullYear(), ahora.getMonth(), 1)]);

@@ -3,14 +3,15 @@
 import { CLIENTES, AGENCIAS, EQUIPO, SECTORES, PAISES, REGLAS_PRIORIDAD, SKILLS_INICIALES, prioridadSugerida } from './_maestros.js';
 import { validaDias, TIPO_PRIVADO, TIPO_GENERICO } from '../../public/js/ausencias.js';
 import { proponeAsignaciones, lineasDePropuesta } from '../../public/js/asignacion.js';
+import { textoDocumento, MAX_DOCS } from './_documentos.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 
 // ---------- Catálogos ----------
 const ROLES = ['admin', 'principal_director', 'director', 'architect', 'pm', 'builder'];
 // New: la tiene el director, sin asignar · Assigned: asignada, pendiente de estimar · Planned: estimada y con fechas
-// In progress: en marcha · Done: terminada. Descartar = archivar.
-const ESTADOS = ['new', 'assigned', 'planned', 'progress', 'done'];
+// In progress: en marcha · Standby: aparcada, se retomará (no ocupa capacidad) · Done: terminada. Descartar = archivar.
+const ESTADOS = ['new', 'assigned', 'planned', 'progress', 'standby', 'done'];
 const TIPOS = ['poc', 'implementacion', 'investigacion', 'demo', 'ensenar_agencia', 'mejora', 'soporte', 'formacion', 'asesoria', 'charla', 'boletin'];
 const PRIORIDADES = ['Crítica', 'Alta', 'Media', 'Baja'];
 const CRITICIDADES = ['Alta', 'Media', 'Baja'];
@@ -410,10 +411,38 @@ async function guardaRelaciones(db, id, body, rol, actual, user, titulo) {
   return { cambios };
 }
 
+// Cliente y proyecto escritos a mano o detectados por la IA que no estaban en las listas: se dan de alta al crear la request
+// y quedan guardados para siempre. Si ya existe uno con el mismo nombre (sin distinguir mayúsculas ni acentos), se usa ese.
+const mismoNombre = (a, b) => String(a || '').trim().toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  === String(b || '').trim().toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+async function buscaOCrea(db, { tabla, candidatos, nombre, insert, valores, user }) {
+  const ya = candidatos.find((x) => mismoNombre(x.nombre, nombre));
+  if (ya) return ya.id;
+  const r = await db.prepare(insert).bind(...valores).first();
+  await log(db, tabla.replace(/s$/, ''), r.id, 'creada', `${nombre} (from a new request)`, user);
+  return r.id;
+}
+async function altasDesdeDemanda(db, d, body, user) {
+  const cn = body.cliente_nuevo && typeof body.cliente_nuevo === 'object' ? body.cliente_nuevo : null;
+  const nombreCli = txt(cn?.nombre, 200);
+  if (!d.cliente_id && nombreCli) {
+    d.cliente_id = await buscaOCrea(db, { tabla: 'clientes', nombre: nombreCli, user,
+      candidatos: (await db.prepare('SELECT id, nombre FROM clientes').all()).results,
+      insert: `INSERT INTO clientes (nombre, sector, client_family, pais, origen) VALUES (?,?,?,?, 'app') RETURNING id`,
+      valores: [nombreCli, txt(cn.sector, 200), txt(cn.client_family, 200), txt(cn.pais, 100)] });
+  }
+  const nombrePro = txt(body.proyecto_nuevo, 200);
+  if (d.cliente_id && !d.proyecto_id && nombrePro) {
+    d.proyecto_id = await buscaOCrea(db, { tabla: 'proyectos', nombre: nombrePro, user,
+      candidatos: (await db.prepare('SELECT id, nombre FROM proyectos WHERE cliente_id = ?').bind(d.cliente_id).all()).results,
+      insert: 'INSERT INTO proyectos (cliente_id, nombre) VALUES (?,?) RETURNING id', valores: [d.cliente_id, nombrePro] });
+  }
+}
 async function createDemanda(db, body, user, rol) {
   const { d, error } = limpiaDemanda({ estado: 'new', tipo: 'poc', ...body });
   if (error) return err(error);
   if (!d.titulo) return err('The title is required');
+  await altasDesdeDemanda(db, d, body, user);
   if (!['new', 'assigned'].includes(d.estado) && !puede(rol, 'editar')) d.estado = 'new';
   if (!d.prioridad) {
     const c = d.cliente_id ? await db.prepare('SELECT * FROM clientes WHERE id = ?').bind(d.cliente_id).first() : null;
@@ -631,26 +660,41 @@ const jsonDe = (t) => {
 
 const CAMPOS_IA = ['titulo', 'tipo', 'prioridad', 'criticidad', 'cliente_id', 'proyecto', 'manager_id', 'pais', 'sponsor', 'descripcion', 'beneficio', 'tecnologias',
   'cuenta_cargo', 'importe', 'esfuerzo_estimado', 'fecha_inicio', 'fecha_fin', 'notas'];
+// Además de los campos: cliente y proyecto que no están en las listas (se proponen como alta) y el resumen de los adjuntos
+const CAMPOS_IA_EXTRA = ['cliente_nuevo', 'cliente_nuevo_family', 'cliente_nuevo_sector', 'cliente_nuevo_pais', 'resumen_adjuntos'];
 const ESQUEMA_DEMANDA = {
   type: 'object',
-  properties: { ...Object.fromEntries(CAMPOS_IA.map((k) => [k, { type: 'string' }])), agencias: { type: 'array', items: { type: 'string' } },
+  properties: { ...Object.fromEntries([...CAMPOS_IA, ...CAMPOS_IA_EXTRA].map((k) => [k, { type: 'string' }])), agencias: { type: 'array', items: { type: 'string' } },
     lineas: { type: 'array', items: { type: 'object', properties: { persona_id: { type: 'string' }, agencia_id: { type: 'string' }, funcion: { type: 'string' } },
       required: ['persona_id', 'agencia_id', 'funcion'], additionalProperties: false } } },
-  required: [...CAMPOS_IA, 'agencias', 'lineas'],
+  required: [...CAMPOS_IA, ...CAMPOS_IA_EXTRA, 'agencias', 'lineas'],
   additionalProperties: false,
 };
-async function demandaIA(db, env, body) {
+const MAX_VARIAS = 15;
+const ESQUEMA_VARIAS = { type: 'object', properties: { demandas: { type: 'array', items: ESQUEMA_DEMANDA } }, required: ['demandas'], additionalProperties: false };
+// Texto de entrada para la IA: lo escrito más el texto de los adjuntos (cada uno marcado con su nombre)
+async function entradaIA(env, body) {
   const texto = String(body.texto || '').trim();
-  if (texto.length < 20) return err('Paste, dictate or upload a bit more first');
-  const c = await catalogos(db, 'builder');
+  const docs = (Array.isArray(body.documentos) ? body.documentos : []).slice(0, MAX_DOCS);
+  const leidos = await Promise.all(docs.map((d) => textoDocumento(env, d)));
+  const conTexto = leidos.filter((d) => d.texto);
+  const partes = [texto && `<text>\n${texto.slice(0, 40000)}\n</text>`, ...conTexto.map((d) => `<attachment name="${d.nombre.replace(/"/g, "'")}">\n${d.texto}\n</attachment>`)].filter(Boolean);
+  return { contenido: partes.join('\n\n'), largo: texto.length + conTexto.reduce((s, d) => s + d.texto.length, 0),
+    adjuntos: leidos.map((d) => ({ nombre: d.nombre, leido: !!d.texto, recortado: !!d.recortado, error: d.error || null })) };
+}
+function promptDemanda(c, varias) {
   const hoy = new Date().toISOString().slice(0, 10);
-  const system = `You help a cross-cutting AI innovation team at a consulting firm (NTT DATA, Quality Engineering) register new requests: PoCs of an AI agency, implementations, research, demos, agency showcases, improvements, support to a team that builds something, trainings, adoption advisory, talks or the newsletter.
-You receive a voice-note transcription, meeting notes or an email. Extract the demand and reply ONLY with a JSON object with these keys (all strings except "agencias"; use "" when the text does not say it, never invent):
+  return `You help a cross-cutting AI innovation team at a consulting firm (NTT DATA, Quality Engineering) register new requests: PoCs of an AI agency, implementations, research, demos, agency showcases, improvements, support to a team that builds something, trainings, adoption advisory, talks or the newsletter.
+You receive a voice-note transcription, meeting notes, an email and/or the text of attached documents (each inside <attachment>). ${varias
+    ? `The input may contain SEVERAL different requests (for example a list of demands from the same client). Reply ONLY with a JSON object {"demandas": [...]} with one object per distinct request (at most ${MAX_VARIAS}); do not split one request into several. Each object has these keys`
+    : 'Extract the demand and reply ONLY with a JSON object with these keys'} (all strings except "agencias" and "lineas"; use "" when the text does not say it, never invent):
 - titulo: short title (max 80 chars), in the input language.
 - tipo: one of ${TIPOS.join(', ')} (poc = proof of concept of an agency; implementacion = roll-out at a client; investigacion = researching a technology; demo = preparing a demo; ensenar_agencia = showing an existing agency; mejora = improving an existing capability; soporte = helping a team that is building something on its own; formacion = a training (e.g. GitHub Copilot); asesoria = advising projects on AI adoption; charla = a talk; boletin = the newsletter).
 - prioridad: one of ${PRIORIDADES.join(', ')} or "".
 - criticidad: one of ${CRITICIDADES.join(', ')} or "".
 - cliente_id: the id of the client from the CLIENTS list below that the text refers to, or "" if none or unsure.
+- cliente_nuevo: ONLY if the text clearly names a client that is NOT in the CLIENTS list (e.g. a new country subsidiary), its name as written; else "".
+- cliente_nuevo_family, cliente_nuevo_sector, cliente_nuevo_pais: for that new client, the most likely client family and sector taken from the CLIENTS list (e.g. the same group) and its country; else "".
 - proyecto: project name inside that client, if mentioned.
 - manager_id: id from the MANAGERS list if the responsible manager is mentioned, else "".
 - sponsor: person or area sponsoring it at the client, if mentioned.
@@ -661,8 +705,9 @@ You receive a voice-note transcription, meeting notes or an email. Extract the d
 - importe: amount in euros as digits only (e.g. "220000"), if mentioned.
 - esfuerzo_estimado: estimated effort in person-days as digits, if mentioned (convert weeks x5, months x20).
 - fecha_inicio, fecha_fin: YYYY-MM-DD if dates are mentioned (today is ${hoy}; resolve relative dates).
-- pais: country if the request does not come from Spain (one of ${PAISES.join(', ')}), else "".
+- pais: country if the request does not come from Spain (one of ${c.paises.join(', ')}), else "".
 - notas: anything else useful (people to inform, risks, open questions).
+- resumen_adjuntos: if there are attachments, a summary of 3-8 bullet lines ("- ...") of what they contain that matters for this request; else "".
 - agencias: ids from the AGENCIES list that the demand would use or show, or [].
 - lineas: who will do what, if said: [{persona_id from TEAM, agencia_id from AGENCIES or "", funcion: what that person does}], else [].
 CLIENTS (id|name|client family|sector):
@@ -673,8 +718,16 @@ MANAGERS (id|name):
 ${c.contactos.filter((x) => x.activo && x.es_manager).map((x) => `${x.id}|${x.nombre}`).join('\n') || '(none yet)'}
 TEAM (id|name|role):
 ${c.personas.filter((x) => x.activo).map((x) => `${x.id}|${x.nombre}|${x.funcion || x.rol || ''}`).join('\n')}`;
-  const r = jsonDe(await llamaIA(env, { system, content: `<text>\n${texto.slice(0, 40000)}\n</text>`, schema: ESQUEMA_DEMANDA, max_tokens: 3000 }));
-  return json(normalizaIA(r, c));
+}
+async function demandaIA(db, env, body, varias = false) {
+  const e = await entradaIA(env, body);
+  if (e.largo < 20) return err(e.adjuntos.length ? `The attachments could not be read (${e.adjuntos.map((a) => `${a.nombre}: ${a.error}`).join('; ')}). Paste the text instead` : 'Paste, dictate or upload a bit more first');
+  const c = await catalogos(db, 'builder');
+  const system = promptDemanda(c, varias);
+  const r = jsonDe(await llamaIA(env, { system, content: e.contenido, schema: varias ? ESQUEMA_VARIAS : ESQUEMA_DEMANDA, max_tokens: varias ? 8000 : 3000 }));
+  if (!varias) return json({ ...normalizaIA(r, c), adjuntos_leidos: e.adjuntos });
+  const lista = (Array.isArray(r?.demandas) ? r.demandas : Array.isArray(r) ? r : []).slice(0, MAX_VARIAS).map((x) => normalizaIA(x || {}, c)).filter((x) => x.titulo);
+  return json({ demandas: lista, adjuntos_leidos: e.adjuntos });
 }
 
 // Importes y días que dicta la IA ("220.000", "12,5") → número, o '' si no lo es
@@ -696,8 +749,19 @@ function normalizaIA(r, c) {
   }
   for (const k of ['importe', 'esfuerzo_estimado']) out[k] = numeroIA(out[k]);
   for (const k of ['fecha_inicio', 'fecha_fin']) if (!/^\d{4}-\d{2}-\d{2}$/.test(out[k])) out[k] = '';
-  if (!c.paises.includes(out.pais) || out.pais === 'España') out.pais = '';
-  return { ...out, ...relacionesIA(r, c) };
+  out.pais = paisIA(out.pais, c);
+  const nuevo = clienteNuevoIA(r, out, c);   // puede completar out.cliente_id si el nombre ya existe
+  return { ...out, ...nuevo, resumen_adjuntos: String(r.resumen_adjuntos || '').trim().slice(0, 4000), ...relacionesIA(r, c) };
+}
+const paisIA = (p, c) => (c.paises.includes(p) && p !== 'España' ? p : '');
+// Cliente que la IA ve en el texto y no está en la lista: se propone darlo de alta (queda guardado para siempre)
+function clienteNuevoIA(r, out, c) {
+  const nombre = String(r.cliente_nuevo || '').trim().slice(0, 200);
+  if (out.cliente_id || !nombre) return { cliente_nuevo: null };
+  const existe = c.clientes.find((x) => x.nombre.toLowerCase() === nombre.toLowerCase());
+  if (existe) { out.cliente_id = existe.id; return { cliente_nuevo: null }; }
+  const s = (k) => String(r[k] || '').trim().slice(0, 200);
+  return { cliente_nuevo: { nombre, client_family: s('cliente_nuevo_family'), sector: c.sectores.includes(s('cliente_nuevo_sector')) ? s('cliente_nuevo_sector') : '', pais: s('cliente_nuevo_pais') } };
 }
 // Agencias y líneas propuestas por la IA: solo ids de agencias y personas que existen
 function relacionesIA(r, c) {
@@ -744,6 +808,7 @@ async function rutaIA(db, env, m, id, body, user) {
     let r;
     if (id === 'transcribir') r = await transcribir(env, body);
     else if (id === 'demanda') r = await demandaIA(db, env, body);
+    else if (id === 'demandas') r = await demandaIA(db, env, body, true);
     else return err('Route not found', 404);
     if (r.ok) await db.prepare('INSERT INTO uso_ia (usuario, tipo) VALUES (?, ?)').bind(user, id).run();
     return r;
