@@ -3,6 +3,7 @@ import { html, render, useState, useEffect } from '/vendor/preact-htm.js';
 import { api, toast, ICONOS, ROLES, rolNombre } from './util.js';
 import { Inicio, Lista, Kanban, Gantt, Capacidad, Demanda } from './demandas.js';
 import { Maestros, Usuarios, Ajustes, Historial, Ayuda } from './admin.js';
+import { CalendarioEquipo, SkillsEquipo, Perfil } from './equipo.js';
 
 // #/vista/a?vista=x → ['vista', 'a']
 const ruta = () => { const p = location.hash.replace(/^#\/?/, '').split('?')[0].split('/'); return [p[0] || 'inicio', p[1] ? decodeURIComponent(p[1]) : null]; };
@@ -107,8 +108,8 @@ function CambiarPassword({ me, onOk, forzado, version }) {
   </form></main>`;
 }
 
-const TITULOS = { inicio: 'Home', demandas: 'Requests', kanban: 'Kanban', gantt: 'Gantt', capacidad: 'Capacity', demanda: 'Request', maestros: 'Lists', usuarios: 'Users',
-  ajustes: 'Settings', historial: 'History', ayuda: 'Help', cuenta: 'My account' };
+const TITULOS = { inicio: 'Home', demandas: 'Requests', kanban: 'Kanban', gantt: 'Gantt', capacidad: 'Capacity', demanda: 'Request', calendario: 'Team calendar', skills: 'Skills',
+  perfil: 'My profile', maestros: 'Lists', usuarios: 'Users', ajustes: 'Settings', historial: 'History', ayuda: 'Help', cuenta: 'My account' };
 
 // ---------- Estado de la app ----------
 const leeLocal = (k, porDefecto) => { try { return localStorage[k] ?? porDefecto; } catch { return porDefecto; } };
@@ -208,7 +209,9 @@ function gruposMenu(admin) {
   return [
     ['', [['inicio', 'Home', 'What needs you today: lines to estimate, requests to assign, what ends soon']]],
     ['Requests', [['demandas', 'Requests', 'All requests as a list, with filters and cost'], ['kanban', 'Kanban', 'Requests by status. Drag a card to move it'],
-      ['gantt', 'Gantt', 'Who is doing what and when, by person or by request'], ['capacidad', 'Capacity', 'Monthly load of each person against their capacity']]],
+      ['gantt', 'Gantt', 'Who is doing what and when, by person or by request'], ['capacidad', 'Capacity', 'Weekly load of each person against their capacity, up to 8 weeks']]],
+    ['Team', [['calendario', 'Calendar', 'Vacation and other absences of the whole team'], ['skills', 'Skills', 'Who has which skills'],
+      ['perfil', 'My profile', 'Your absences and your skills']]],
     ['Data', [['maestros', 'Lists', 'Clients and projects, agencies, managers and contacts, team'], ['historial', 'History', 'Who changed what, and when']]],
     ...(admin ? [['Admin', [['usuarios', 'Users', 'Access and roles'], ['ajustes', 'Settings', 'Rates, priority rules, AI and the API for Claude']]]] : []),
     ['', [['ayuda', 'Help', 'How Nicole works and who can do what']]],
@@ -256,6 +259,9 @@ const PAGINAS = {
   gantt: ({ c }) => html`<${Gantt} ...${c} />`,
   capacidad: ({ c }) => html`<${Capacidad} me=${c.me} cat=${c.cat} />`,
   demanda: ({ c, a }) => html`<${Demanda} id=${Number(a)} key=${a} ...${c} />`,
+  calendario: ({ c }) => html`<${CalendarioEquipo} me=${c.me} cat=${c.cat} />`,
+  skills: ({ c }) => html`<${SkillsEquipo} ...${c} />`,
+  perfil: ({ c, a }) => html`<${Perfil} id=${a} key=${a || 'mio'} ...${c} />`,
   maestros: ({ c, a }) => html`<${Maestros} tab=${a || 'clientes'} ...${c} />`,
   historial: () => html`<${Historial} />`,
   usuarios: ({ c, onInvitar }) => c.me.admin && html`<${Usuarios} me=${c.me} cat=${c.cat} onInvitar=${onInvitar} />`,

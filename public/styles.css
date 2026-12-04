@@ -747,3 +747,67 @@ tr.detalle td { background: var(--panel-2); }
 /* Contraseña temporal que ve el admin una sola vez */
 .aviso-temporal { border-left: 4px solid var(--warn, #c77700); }
 .pass-temporal { font-size: 1.15rem; letter-spacing: .06em; padding: 4px 10px; user-select: all; }
+
+/* ---------- Equipo: ausencias, calendario, skills, auto-asignación ---------- */
+/* Colour of each absence type (calendar days, chips and legend) */
+.a-vacaciones { --a-c: #2eb67d; } .a-baja { --a-c: #ef5b6b; } .a-formacion { --a-c: #4c8df6; } .a-permiso { --a-c: #f59e42; } .a-sin_sueldo { --a-c: #8b95a7; }
+.a-asuntos_propios { --a-c: #b36be0; } .a-compensado { --a-c: #14a39a; } .a-ausencia_legal { --a-c: #7052c9; } .a-otros { --a-c: #d1a02a; }
+.punto-a { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--a-c, var(--muted)); margin-right: 7px; flex: none; }
+
+/* Calendario anual (perfil) */
+.cal-cab { align-items: flex-start; margin-bottom: 14px; }
+.cal-anio { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line-2); border-radius: 12px; padding: 4px; }
+.cal-anio b { min-width: 56px; text-align: center; font-size: 17px; }
+.cal-anio button { border: 0; background: transparent; padding: 6px 12px; font-size: 18px; line-height: 1; }
+.tipos-aus { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.tipo-chip { display: inline-flex; align-items: center; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel); font-size: 13px; }
+.tipo-chip.on { border: 2px solid var(--text); padding: 7px 11px; font-weight: 600; }
+.tipo-chip.limpiar { margin-left: 4px; font-weight: 700; }
+.meses-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 12px 0; }
+.mes-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 14px; background: var(--panel); }
+.mes-card h3 { margin: 0 0 8px; font-size: 14px; }
+.mes-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.mes-grid .sem { text-align: center; font-size: 10px; color: var(--muted); padding: 2px 0 4px; }
+.mes-grid .dia { padding: 0; min-height: 30px; border: 0; border-radius: 6px; background: transparent; font-size: 12px; font-weight: 500; color: var(--text); user-select: none; }
+.mes-grid .dia:hover:not(:disabled) { background: var(--brand-soft); }
+.mes-grid .dia.finde { background: var(--panel-2); color: var(--muted); opacity: .8; cursor: default; }
+.mes-grid .dia.marcado { background: color-mix(in srgb, var(--a-c) 38%, var(--panel)); box-shadow: inset 0 0 0 1px var(--a-c); font-weight: 700; }
+.mes-grid .dia.previa { background: var(--brand-soft); box-shadow: inset 0 0 0 1px var(--brand); }
+.mes-grid .dia.pendiente { background: var(--brand); color: #fff; }
+.mes-grid .dia.hoy { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 1200px) { .meses-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .meses-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .meses-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Calendario del equipo */
+.leyenda-aus { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 10px; color: var(--muted); }
+.leyenda-aus span { display: inline-flex; align-items: center; }
+.cal-semana, .cal-mes { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-semana span { text-align: center; font-size: 11px; color: var(--muted); padding-bottom: 4px; }
+.cal-dia { min-height: 86px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 5px; display: flex; flex-direction: column; gap: 3px; background: var(--panel); min-width: 0; }
+.cal-dia.finde { background: var(--panel-2); opacity: .75; }
+.cal-dia.hoy { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.cal-dia .n { font-size: 11px; font-weight: 700; color: var(--muted); }
+.aus-chip { display: block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 99px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--a-c) 30%, var(--panel)); border: 1px solid var(--a-c); color: var(--text); }
+@media (max-width: 700px) { .cal-dia { min-height: 62px; } .aus-chip { font-size: 9px; padding: 0 3px; } }
+
+/* Perfil y skills */
+.perfil-cab { margin-bottom: 14px; }
+.avatar.grande { width: 52px; height: 52px; font-size: 17px; }
+.skills-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.skill-fila { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2); }
+.skill-fila select { width: auto; }
+.skills-sel .chip { --c: var(--brand); }
+.chip-persona { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font-size: 12px; }
+a.chip-persona:hover { border-color: var(--brand); text-decoration: none; }
+.chip-persona .nivel { letter-spacing: 1px; color: var(--brand); font-size: 10px; }
+.skills-t td { vertical-align: top; }
+
+/* Capacidad semanal */
+.carga.ausente { background: var(--panel-2); color: var(--muted); border: 1px dashed var(--line-2); }
+
+/* Auto-asignación (Inicio) */
+.auto-asignar { border-left: 4px solid var(--brand); }
+.propuestas { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.propuesta { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2); display: grid; gap: 6px; }

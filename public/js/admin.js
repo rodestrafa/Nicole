@@ -256,6 +256,13 @@ export function Ayuda({ me }) {
       <li><b>Assigned · to estimate.</b> The director adds a line per agency or piece of work and chooses who does it. Each person gets an alert on their Home.</li>
       <li><b>Planned.</b> When every line has days, the request moves to Planned on its own. Lines can have their own dates; otherwise they use the request dates.</li>
       <li><b>In progress</b> and <b>Done.</b> The people assigned move the request as it goes. Discarded requests are archived.</li></ol></section>
+    <section class="panel"><h2>Team: absences, skills and automatic assignment</h2>
+      <p>Each person has a profile (<a href="#/perfil">My profile</a>), linked by email to their entry in Lists › Team. There they mark their <b>absences</b> on a year calendar (pick a type, then the first and last day, or drag) and fill in their <b>skills</b> with a level.
+      Sick leave is only visible to its owner and the admin; everyone else sees it as «Other».</p>
+      <ul><li><b>Calendar</b> shows who is away, day by day, for the whole team.</li>
+        <li><b>Skills</b> shows who has each skill, or the skills of each person.</li>
+        <li><b>Capacity</b> is weekly (up to 8 weeks) and already subtracts each person's days off.</li>
+        <li><b>Automatic assignment</b> (Home, for those who assign): for each new request without people it looks at the skills needed (chosen on the request, or named in its technologies or title) and proposes the smallest team that covers them and has free capacity during the dates of the request. It is a proposal: nothing is assigned until you press «Assign». Each person then gets an alert to estimate their line.</li></ul></section>
     <section class="panel"><h2>Who can do what</h2>
       <table class="t"><thead><tr><th>Action</th><th>Who</th></tr></thead><tbody>
         <tr><td>Create requests, attach files</td><td>Everyone</td></tr>

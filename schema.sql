@@ -190,3 +190,34 @@ CREATE TABLE IF NOT EXISTS uso_ia (
   tipo TEXT NOT NULL,
   fecha TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- ---------- Equipo: skills y ausencias (v1.3.0) ----------
+-- Catálogo de skills; cualquiera puede añadir una desde su perfil y el admin las desactiva
+CREATE TABLE IF NOT EXISTS skills (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nombre TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  activo INTEGER NOT NULL DEFAULT 1,
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Skills de cada persona del equipo, con nivel (1 basic · 2 intermediate · 3 expert)
+CREATE TABLE IF NOT EXISTS persona_skills (
+  persona_id INTEGER NOT NULL,
+  skill_id INTEGER NOT NULL,
+  nivel INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (persona_id, skill_id)
+);
+-- Skills que pide una request (las usa la asignación automática)
+CREATE TABLE IF NOT EXISTS demanda_skills (
+  demanda_id INTEGER NOT NULL,
+  skill_id INTEGER NOT NULL,
+  PRIMARY KEY (demanda_id, skill_id)
+);
+-- Ausencias de una persona en un año: JSON { "2027-03-02": "vacaciones", ... }. Solo días laborables.
+-- Tipos: vacaciones | baja | formacion | permiso | sin_sueldo | asuntos_propios | compensado | ausencia_legal | otros
+CREATE TABLE IF NOT EXISTS ausencias (
+  persona_id INTEGER NOT NULL,
+  anio INTEGER NOT NULL,
+  datos TEXT NOT NULL DEFAULT '{}',
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (persona_id, anio)
+);

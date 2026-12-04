@@ -5,7 +5,9 @@ import {
   BadgePrio, BadgeTipo, ICONOS, rolNombre, sugierePrioridad,
 } from './util.js';
 import { useDictado, vozSoportada } from './voz.js';
-import { sinT, pasa, isoD, aFecha, fechasLinea, cargaPersonas, cargaEquipo, resumenInicio, kpisInicio } from './calculos.js';
+import { sinT, pasa, isoD, aFecha, fechasLinea, resumenInicio, kpisInicio, lunesDe, semanasDesde, numeroSemana, cargaSemanal, cargaEquipoSemana } from './calculos.js';
+import { tipoAusencia } from './ausencias.js';
+import { useAusencias, AutoAsignar } from './equipo.js';
 
 // ---------- Filtros (compartidos por lista, Kanban y Gantt) y vistas favoritas ----------
 const FILTROS_VACIOS = { q: '', estado: '', tipo: '', sector: '', family: '', cliente: '', manager: '', prioridad: '', tecnologia: '', agencia: '', persona: '', pais: '' };
@@ -297,29 +299,48 @@ export function Gantt({ me, cat, recargaCat }) {
 }
 
 // ---------- Capacidad ----------
+// Weekly view, at most 8 weeks (about 2 months). The capacity of each week already excludes the days off kept in each profile.
+const MAX_SEMANAS = 8;
+const DIA_MES = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+// Years the weeks touch (a week can start in December and end in January), to load the absences of each one
+const aniosDe = (semanas) => [...new Set([semanas[0], new Date(semanas.at(-1).getFullYear(), semanas.at(-1).getMonth(), semanas.at(-1).getDate() + 4)].map((d) => d.getFullYear()))];
+// Colour of a week cell: load against the capacity of that week (days off already subtracted)
+function claseSemana(c, libreTodaSemana) {
+  if (c.pct === 0) return libreTodaSemana ? 'ausente' : 'libre';
+  const r = c.capacidad ? c.pct / c.capacidad : 2;
+  return r > 1 ? 'sobre' : r > 0.85 ? 'lleno' : 'ok';
+}
+const textoFuera = (c) => (c.ausentes ? `${c.ausentes} day${c.ausentes === 1 ? '' : 's'} off (${c.tipos.map(tipoAusencia).join(', ')})` : '');
+function CeldaSemana({ c }) {
+  const entera = c.ausentes > 0 && c.capacidad <= 0;
+  const fuera = textoFuera(c);
+  const titulo = [...c.demandas, fuera, c.pct === 0 && !fuera ? 'Free' : ''].filter(Boolean).join('\n');
+  return html`<td><span class=${`carga ${claseSemana(c, entera)}`} title=${titulo}>${entera && c.pct === 0 ? 'off' : `${Math.round(c.pct)}%`}</span>
+    ${c.ausentes > 0 && !entera && html`<div class="small muted" title=${fuera}>−${c.ausentes}d off</div>`}</td>`;
+}
+function FilaCapacidad({ p, celdas, sinPlan }) {
+  return html`<tr><td><b>${p.nombre}</b><div class="small muted">${rolNombre(p.rol)}</div></td><td class="small">${p.capacidad}%</td>
+    ${celdas.map((c) => html`<${CeldaSemana} c=${c} />`)}<td class="small">${sinPlan ? dias(sinPlan) : '—'}</td></tr>`;
+}
 export function Capacidad({ me, cat }) {
   const { data, error } = useDemandas(false);
-  const [n, setN] = useState(6);
+  const [n, setN] = useState(MAX_SEMANAS);
+  const semanas = semanasDesde(lunesDe(new Date()), n);
+  const ausencias = useAusencias(aniosDe(semanas));
   if (error) return html`<div class="panel">Error: ${error.message}</div>`;
-  const h = new Date();
-  const meses = Array.from({ length: n }, (_, i) => new Date(h.getFullYear(), h.getMonth() + i, 1));
   const personas = cat.personas.filter((p) => p.activo);
-  const { out, sinPlan } = cargaPersonas(data || [], personas, meses);
-  const media = meses.map((_, i) => cargaEquipo(personas, out, i) ?? 0);
+  const { out, sinPlan } = cargaSemanal(data || [], personas, semanas, ausencias.data || {});
   return html`
     <div class="row" style="margin-bottom:12px"><h1 style="margin:0">Capacity</h1><span class="spacer"></span>
-      <select aria-label="Months" value=${n} onChange=${(e) => setN(Number(e.target.value))} style="width:auto">${[3, 6, 9, 12].map((x) => html`<option value=${x}>${x} months</option>`)}</select></div>
-    <p class="small muted">Monthly load of each person against their capacity, from the requests that are not Done. Each line uses its own dates (or the request's) and its dedication or, if empty, its days spread over its working days.
-      ${me.admin ? html` Add people and their capacity in <a href="#/maestros/personas">Lists › Team</a>.` : ''}</p>
+      <select aria-label="Weeks" value=${n} onChange=${(e) => setN(Number(e.target.value))} style="width:auto">${[2, 4, 6, MAX_SEMANAS].map((x) => html`<option value=${x}>${x} weeks</option>`)}</select></div>
+    <p class="small muted">Weekly load of each person against their capacity, from now and up to ${MAX_SEMANAS} weeks (about 2 months), from the requests that are not Done. Each line uses its own dates (or the request's) and its dedication or, if empty, its days spread over its working days.
+      Days off from each person's <a href="#/perfil">profile</a> reduce their capacity that week.${me.admin ? html` Add people and their capacity in <a href="#/maestros/personas">Lists › Team</a>.` : ''}</p>
     ${!personas.length ? html`<div class="panel"><p>There are no people in the team yet.${me.admin ? html` <a href="#/maestros/personas">Add them</a>.` : ' Ask the admin to add them.'}</p></div>` : html`
     <div class="panel tabla-scroll" style="padding:0"><table class="t capacidad">
-      <thead><tr><th>Person</th><th>Capacity</th>${meses.map((m) => html`<th>${m.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })}</th>`)}<th>Days without dates</th></tr></thead>
-      <tbody>${personas.map((p) => html`<tr><td><b>${p.nombre}</b><div class="small muted">${rolNombre(p.rol)}</div></td><td class="small">${p.capacidad}%</td>
-        ${out[p.id].map((c) => { const r = p.capacidad ? c.pct / p.capacidad : 0; const cls = c.pct === 0 ? 'libre' : r > 1 ? 'sobre' : r > 0.85 ? 'lleno' : 'ok';
-          return html`<td><span class=${`carga ${cls}`} title=${c.demandas.join('\n') || 'Free'}>${Math.round(c.pct)}%</span></td>`; })}
-        <td class="small">${sinPlan[p.id] ? dias(sinPlan[p.id]) : '—'}</td></tr>`)}
-      <tr class="total"><td><b>Team</b></td><td></td>${media.map((x) => html`<td><b>${x}%</b></td>`)}<td></td></tr></tbody></table></div>
-    <p class="small muted"><span class="carga ok">ok</span> below 85% · <span class="carga lleno">full</span> 85-100% · <span class="carga sobre">over</span> above capacity</p>`}`;
+      <thead><tr><th>Person</th><th>Capacity</th>${semanas.map((m) => html`<th title=${`Week ${numeroSemana(m)}, from Monday`}><div class="small muted">W${numeroSemana(m)}</div>${DIA_MES.format(m)}</th>`)}<th>Days without dates</th></tr></thead>
+      <tbody>${personas.map((p) => html`<${FilaCapacidad} key=${p.id} p=${p} celdas=${out[p.id]} sinPlan=${sinPlan[p.id]} />`)}
+      <tr class="total"><td><b>Team</b></td><td></td>${semanas.map((_, i) => html`<td><b>${cargaEquipoSemana(personas, out, i) ?? 0}%</b></td>`)}<td></td></tr></tbody></table></div>
+    <p class="small muted"><span class="carga ok">ok</span> below 85% · <span class="carga lleno">full</span> 85-100% · <span class="carga sobre">over</span> above capacity · <span class="carga ausente">off</span> the whole week away. Load is a % of a full-time week.</p>`}`;
 }
 
 // ---------- Cliente, proyecto y contactos (selects en cascada con alta rápida) ----------
@@ -431,6 +452,17 @@ function SelectorAgencias({ sel, onCambia, cat, disabled }) {
   return html`<div class="agencias-sel">${dominios.map((dm) => html`<div><div class="small muted">${dm}</div><div class="chips">
     ${cat.agencias.filter((a) => a.dominio === dm && (a.activo || sel.includes(a.id))).map((a) => html`<button type="button" class=${`chip${sel.includes(a.id) ? ' on' : ''}`} aria-pressed=${sel.includes(a.id)}
       disabled=${disabled} title=${`${a.resumen || ''} (${a.madurez})`} onClick=${() => alterna(a.id)}>${a.nombre}</button>`)}</div></div>`)}</div>`;
+}
+
+// ---------- Skills que pide la request (las usa la asignación automática) ----------
+function SelectorSkills({ sel, onCambia, cat, disabled }) {
+  const alterna = (id) => onCambia(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
+  const lista = cat.skills.filter((s) => s.activo || sel.includes(s.id));
+  const gente = (id) => cat.persona_skills.filter((x) => x.skill_id === id && cat.personas.some((p) => p.id === x.persona_id && p.activo)).length;
+  return html`<div class="skills-sel"><div class="chips">${lista.map((s) => html`<button type="button" class=${`chip${sel.includes(s.id) ? ' on' : ''}`} aria-pressed=${sel.includes(s.id)} disabled=${disabled}
+      title=${`${gente(s.id)} people have it`} onClick=${() => alterna(s.id)}>${s.nombre}</button>`)}
+    ${!lista.length && html`<span class="small muted">No skills yet. People add them in their profile.</span>`}</div>
+    <p class="small muted">Skills needed to do it. A technology that matches a skill name counts too.</p></div>`;
 }
 
 function SelectorContactos({ sel, onCambia, cat, etiqueta, puedeMaestros, area }) {
@@ -587,6 +619,8 @@ export function Demanda({ id, me, cat, recargaCat }) {
         <${PanelClienteYPersonas} ...${p} recargaCat=${recargaCat} />
         <section class="panel"><h2>Agencies to implement or show</h2>
           <${SelectorAgencias} sel=${v.agencias} onCambia=${(l) => set({ agencias: l })} cat=${cat} disabled=${!st.editable} /></section>
+        <section class="panel"><h2>Skills needed</h2>
+          <${SelectorSkills} sel=${v.skills} onCambia=${(l) => set({ skills: l })} cat=${cat} disabled=${!st.editable} /></section>
       </div>
       <div>
         <${PanelPlanificacion} ...${p} />
@@ -716,7 +750,7 @@ function Adjuntos({ d, cat, onCambio }) {
 
 // ---------- Alta de una demanda (formulario o desde audio / notas con IA) ----------
 const VACIA = { titulo: '', tipo: 'poc', prioridad: '', criticidad: '', cliente_id: '', proyecto_id: '', manager_id: '', pais: '', sponsor: '', descripcion: '', beneficio: '', tecnologias: '',
-  cuenta_cargo: '', importe: '', esfuerzo_estimado: '', fecha_inicio: '', fecha_fin: '', notas: '', agencias: [], personas: [] };
+  cuenta_cargo: '', importe: '', esfuerzo_estimado: '', fecha_inicio: '', fecha_fin: '', notas: '', agencias: [], skills: [], personas: [] };
 export function NuevaDemanda({ me, cat, recargaCat, onClose, onCreada, deAudio }) {
   const [v, setV] = useState(VACIA);
   const [busy, setBusy] = useState(false);
@@ -760,6 +794,7 @@ export function NuevaDemanda({ me, cat, recargaCat, onClose, onCreada, deAudio }
       ${v.notas && html`<label class="f wide"><span>Notes</span><textarea rows="2" value=${v.notas} onInput=${(e) => set({ notas: e.target.value })}></textarea></label>`}
     </div>
     <div style="margin-top:12px"><div class="small muted" style="margin-bottom:4px">Agencies</div><${SelectorAgencias} sel=${v.agencias} onCambia=${(l) => set({ agencias: l })} cat=${cat} /></div>
+    <div style="margin-top:12px"><div class="small muted" style="margin-bottom:4px">Skills needed (for the automatic assignment)</div><${SelectorSkills} sel=${v.skills} onCambia=${(l) => set({ skills: l })} cat=${cat} /></div>
     ${me.permisos.asignar && html`<div style="margin-top:12px"><div class="small muted" style="margin-bottom:4px">Who does what (each person gets an alert to estimate their line)</div>
       <${LineasDemanda} v=${v} set=${set} cat=${cat} me=${me} nueva /></div>`}
     <p class="small muted">People to inform, other contacts and attachments are added once it is created.</p>
@@ -840,7 +875,7 @@ function AsistenteIA({ onRelleno, abierto }) {
 
 // ---------- Inicio ----------
 export function Inicio({ me, cat, recargaCat }) {
-  const { data } = useDemandas(false);
+  const { data, reload } = useDemandas(false);
   const ev = useAsync(() => api('eventos'), []);
   const av = useAsync(() => api('avisos'), []);
   const [nueva, setNueva] = useState(null);
@@ -849,6 +884,7 @@ export function Inicio({ me, cat, recargaCat }) {
   return html`
     <${HeroInicio} me=${me} r=${r} cargado=${!!data} setNueva=${setNueva} />
     <ul class="kpis">${kpisInicio(r, me.permisos, eur).map(([t, n, sub, href, c], i) => html`<li class=${`kpi ${c || ''}`} style=${`--i:${i}`}><a href=${href}><span class="kpi-n">${n}</span><span class="kpi-t">${t}</span><span class="kpi-s">${sub}</span></a></li>`)}</ul>
+    ${me.permisos.asignar && html`<${AutoAsignar} onHecho=${() => { reload(); ev.reload(); window.dispatchEvent(new Event('nicole-avisos')); }} />`}
     <div class="home-cols">
       <${ParaTi} pend=${pend} nuevas=${me.permisos.asignar ? r.nuevas : []} av=${av} cat=${cat} />
       <${AcabanPronto} acaban=${r.acaban} />
