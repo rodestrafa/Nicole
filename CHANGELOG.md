@@ -1,5 +1,18 @@
 # Cambios
 
+## 1.4.1 · 10/12/2026
+
+Correcciones de la auditoría pre-producción de 20 puntos (informe en la carpeta del proyecto `auditoria-preprod-20261210/`). Sin cambios de datos: una columna (`sesiones.ultimo_uso`) y una tabla nueva (`limites`).
+
+- **Sesiones**: caducan tras **24 h sin uso** y como mucho a los **14 días** (antes 30 días fijos). Cambiar la contraseña cierra las demás sesiones. Si la sesión caduca con la app abierta, se vuelve al login.
+- **Límites por IP** en login, registro e invitación: 10/min y 60/h (429 con `retry-after`); tope suave de 600 peticiones/min por conexión en el resto.
+- **Borradores**: al cerrar sesión se borran los borradores de requests guardados en el navegador.
+- **Borrados completos**: borrar una request también borra sus skills y deja en el historial solo el apunte de quién la borró; dar de baja a un usuario borra sus avisos.
+- **Red inestable**: lecturas con tiempo máximo (30 s) y un reintento; aviso al perder o recuperar la conexión; los guardados no se reintentan solos.
+- **Copias de seguridad**: `scripts/copia_seguridad.sh` copia **todas** las tablas (antes faltaban skills, persona_skills, demanda_skills, ausencias, adjuntos, invitaciones y uso_ia) y los adjuntos de R2 si está activo; si falla una tabla clave no se despliega. `scripts/restaurar.sh` restaura una copia (por defecto en una D1 local) y comprueba filas y textos largos.
+- **CI**: workflow *Calidad* (lint, pruebas y `npm audit`) en cada pull request.
+- Pruebas nuevas: sesiones al cambiar contraseña, borrado sin restos en el historial, límite por IP y borrado de borradores (61 en total).
+
 ## 1.4.0 · 04/12/2026
 
 Altas más rápidas desde texto

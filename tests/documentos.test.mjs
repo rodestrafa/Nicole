@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { textoDocumento, textoPptx, MAX_TEXTO_DOC } from '../functions/api/_documentos.js';
-import { leeBorrador, guardaBorrador, borraBorrador, CADUCIDAD_MS } from '../public/js/borrador.js';
+import { leeBorrador, guardaBorrador, borraBorrador, borraBorradores, CADUCIDAD_MS } from '../public/js/borrador.js';
 import { ocupa } from '../public/js/calculos.js';
 
 const fixture = (n) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url));
@@ -56,6 +56,14 @@ test('borradores: guardar, leer, borrar y caducar a los 30 días', () => {
   a.setItem('k', '{roto');
   assert.equal(leeBorrador('k', a), null);
   assert.doesNotThrow(() => guardaBorrador('k', { v: 1 }, null));
+});
+
+test('borradores: al cerrar sesión se borran todos los de Nicole y nada más', () => {
+  const m = new Map([['nicoleBorradorAlta_a@x', '{}'], ['nicoleBorradorVarias_b@x', '{}'], ['tema', 'oscuro']]);
+  const a = { get length() { return m.size; }, key: (i) => [...m.keys()][i], removeItem: (k) => m.delete(k) };
+  assert.equal(borraBorradores(a), 2);
+  assert.deepEqual([...m.keys()], ['tema']);
+  assert.equal(borraBorradores(null), 0);
 });
 
 test('Standby y Done no ocupan capacidad', () => {

@@ -4,6 +4,7 @@ import { api, toast, ICONOS, ROLES, rolNombre } from './util.js';
 import { Inicio, Lista, Kanban, Gantt, Capacidad, Demanda } from './demandas.js';
 import { Maestros, Usuarios, Ajustes, Historial, Ayuda } from './admin.js';
 import { CalendarioEquipo, SkillsEquipo, Perfil } from './equipo.js';
+import { borraBorradores } from './borrador.js';
 
 // #/vista/a?vista=x → ['vista', 'a']
 const ruta = () => { const p = location.hash.replace(/^#\/?/, '').split('?')[0].split('/'); return [p[0] || 'inicio', p[1] ? decodeURIComponent(p[1]) : null]; };
@@ -141,7 +142,10 @@ function useSesion() {
   window.recargaCatNicole = recargaCat;
   const cargaMe = () => api('me').then((m) => { setMe(m); setErr(null); if (!m.debe_cambiar) recargaCat(); }).catch((e) => { setMe(null); setErr(e); });
   useEffect(() => { cargaMe(); }, []);
-  const salir = async () => { await api('logout', { method: 'POST' }).catch(() => {}); setMe(null); setErr(new Error('Not authenticated')); };
+  // v1.4.1: sesión caducada con la app abierta → login (la ruta se conserva). Al salir se borran los borradores de este navegador.
+  useEffect(() => { const f = () => { setMe(null); setErr(new Error('Not authenticated')); toast('Your session has expired. Sign in again.', true); };
+    addEventListener('nicole-sesion-caducada', f); return () => removeEventListener('nicole-sesion-caducada', f); }, []);
+  const salir = async () => { await api('logout', { method: 'POST' }).catch(() => {}); borraBorradores(); setMe(null); setErr(new Error('Not authenticated')); };
   return { me, cat, err, version, cargaMe, recargaCat, salir };
 }
 // Número del menú en Home: líneas por estimar y avisos sin leer
