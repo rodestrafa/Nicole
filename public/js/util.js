@@ -1,15 +1,33 @@
 // Utilidades compartidas de Nicole: API, avisos, formatos, etiquetas de los catálogos e iconos.
 import { html, useState, useEffect, useCallback } from '/vendor/preact-htm.js';
 
+// v1.4.1 (auditoría 10/12): las lecturas (GET) tienen tiempo máximo y un reintento si falla la red; los guardados no se reintentan solos.
+// Si la sesión caduca con la app abierta, se avisa a la app (evento nicole-sesion-caducada) para volver al login.
+const SIN_SESION = new Set(['login', 'registro', 'me', 'version', 'logout', 'invitacion']);
 export async function api(path, opts = {}) {
-  const r = await fetch(`/api/${path}`, {
-    method: opts.method || 'GET',
-    headers: opts.body ? { 'content-type': 'application/json' } : {},
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  const metodo = opts.method || 'GET';
+  const pide = async () => {
+    const ctl = metodo === 'GET' ? new AbortController() : null;
+    const t = ctl && setTimeout(() => ctl.abort(), 30000);
+    try {
+      return await fetch(`/api/${path}`, { method: metodo, headers: opts.body ? { 'content-type': 'application/json' } : {},
+        body: opts.body ? JSON.stringify(opts.body) : undefined, signal: ctl?.signal });
+    } finally { if (t) clearTimeout(t); }
+  };
+  let r;
+  try { r = await pide(); } catch {
+    if (metodo !== 'GET') throw new Error(navigator.onLine === false ? 'No connection: check your network. Nothing was saved.' : 'The connection failed. Check whether it was saved before trying again.');
+    await new Promise((ok) => setTimeout(ok, 1500));
+    try { r = await pide(); } catch { throw new Error(navigator.onLine === false ? 'No connection: check your network and try again.' : 'The server did not answer. Try again in a moment.'); }
+  }
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && !SIN_SESION.has(String(path).split(/[/?]/)[0])) dispatchEvent(new Event('nicole-sesion-caducada'));
   if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
   return data;
+}
+if (typeof window !== 'undefined') {
+  addEventListener('offline', () => toast('No connection: changes cannot be saved until it comes back', true));
+  addEventListener('online', () => toast('Connection restored'));
 }
 
 let toastTimer;

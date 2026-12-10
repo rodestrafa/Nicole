@@ -30,3 +30,12 @@ export function cuandoBorrador(b, ahora = new Date()) {
   const hora = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === ahora.toDateString() ? `at ${hora}` : `on ${d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' })} ${hora}`;
 }
+
+// v1.4.1 (auditoría 10/12): al cerrar sesión se borran todos los borradores de Nicole de este navegador (equipos compartidos)
+export function borraBorradores(almacen = almacenDefecto()) {
+  if (!almacen) return 0;
+  const claves = [];
+  try { for (let i = 0; i < almacen.length; i++) { const k = almacen.key(i); if (k && k.startsWith('nicoleBorrador')) claves.push(k); } } catch { return 0; }
+  for (const k of claves) almacen.removeItem(k);
+  return claves.length;
+}

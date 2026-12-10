@@ -1,0 +1,25 @@
+# v1.4.1 (auditoría 10/12): análisis estático y pruebas en cada pull request (no despliega nada).
+name: Calidad
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  calidad:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Lint (ESLint)
+        run: npm run lint
+      - name: Pruebas (unitarias y API contra una instancia local)
+        run: npm test
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - name: Dependencias (npm audit)
+        run: npm audit --audit-level=high
