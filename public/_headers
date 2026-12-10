@@ -2,6 +2,7 @@
 # Si se cambia el script en línea de index.html, hay que recalcular su hash sha256 en script-src.
 /*
   X-Content-Type-Options: nosniff
+  X-Robots-Tag: noindex, nofollow
   X-Frame-Options: DENY
   Referrer-Policy: same-origin
   Permissions-Policy: microphone=(self), camera=(), geolocation=(), payment=()

@@ -4,6 +4,7 @@
 
 Correcciones de la auditoría pre-producción de 20 puntos (informe en la carpeta del proyecto `auditoria-preprod-20261210/`). Sin cambios de datos: una columna (`sesiones.ultimo_uso`) y una tabla nueva (`limites`).
 
+- Checklist web (10/12): contraste WCAG AA en menú lateral, fecha del Home y chapas (axe sin fallos en todas las pantallas, tema claro y oscuro); enlaces dentro de texto subrayados; `robots.txt` (Disallow) y cabecera `X-Robots-Tag: noindex` para que los buscadores no indexen la app.
 - **Sesiones**: caducan tras **24 h sin uso** y como mucho a los **14 días** (antes 30 días fijos). Cambiar la contraseña cierra las demás sesiones. Si la sesión caduca con la app abierta, se vuelve al login.
 - **Límites por IP** en login, registro e invitación: 10/min y 60/h (429 con `retry-after`); tope suave de 600 peticiones/min por conexión en el resto.
 - **Borradores**: al cerrar sesión se borran los borradores de requests guardados en el navegador.
