@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nicole · Request (prototipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-app="nicole" data-page="demanda" data-miga="Requests / Kanban / <b>NIC-031</b>" data-top='<button class="btn sm">Duplicate</button><button class="btn oscuro sm">Save</button>'>
+<div class="vista">
+  <div class="panel">
+    <div class="ficha-h">
+      <span class="logo" style="width:44px;height:44px;font-size:16px;background:var(--forest);color:var(--accent);border-radius:6px">AI</span>
+      <div><h1 style="font-family:var(--mono);letter-spacing:-.03em">AI test case generator</h1>
+        <div class="sub"><span class="id">NIC-031</span><span class="chip t-poc" style="border:0">PoC</span><span class="chip warn">Assigned · to estimate</span><span>Client Alpha · Insurance · Spain</span></div></div>
+      <div class="acciones"><button class="btn sm">Move to Planned →</button></div>
+    </div>
+    <nav class="pestanas"><a class="on" href="#">Overview</a><a href="#">Lines &amp; cost</a><a href="#">Team</a><a href="#">Attachments · 3</a><a href="#">History</a></nav>
+    <div class="cuerpo">
+      <div class="dos">
+        <div>
+          <span class="etq">✦ Filled by AI from audio · check it</span>
+          <p class="cita" style="margin-top:14px">The client wants to <mark>generate functional test cases from user stories in Jira</mark> and measure how many are accepted by their QA team. Success = <mark>60% of generated cases accepted</mark> in a 6-week PoC.</p>
+          <div class="sec" style="margin-top:28px"><span class="num">01</span><h2>Lines &amp; cost</h2><span class="mas">Effort × rate per role</span></div>
+          <div class="panel">
+            <table class="tabla">
+              <thead><tr><th>Line</th><th>Role</th><th>Person</th><th style="text-align:right">Days</th><th style="text-align:right">Cost</th></tr></thead>
+              <tbody>
+                <tr><td>Solution design</td><td>Architect</td><td><span class="av" style="width:22px;height:22px;font-size:9.5px">AR</span> Alba R.</td><td class="n">8</td><td class="n">6K€</td></tr>
+                <tr><td>Agency set-up + integration</td><td>Builder</td><td><span class="av" style="width:22px;height:22px;font-size:9.5px">CT</span> Celia T.</td><td class="n">20</td><td class="n">11K€</td></tr>
+                <tr><td>Follow-up with client</td><td>PM</td><td class="muted">to assign</td><td class="n">—</td><td class="n muted">to estimate</td></tr>
+                <tr><td colspan="3" style="font-weight:500">Total estimated</td><td class="n">28</td><td class="n" style="font-weight:600">17K€</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="sec"><span class="num">02</span><h2>Agencies</h2></div>
+          <div class="celdas c3">
+            <div><span class="etq">Engineering</span><div style="font-weight:500;margin-top:10px">Test Design agency</div><div class="muted" style="font-size:12.5px;margin-top:4px">Beta · main agency</div></div>
+            <div><span class="etq">Test Management</span><div style="font-weight:500;margin-top:10px">Requirements agency</div><div class="muted" style="font-size:12.5px;margin-top:4px">Productive · support</div></div>
+            <div style="display:grid;place-items:center;color:var(--muted)">+ Add agency</div>
+          </div>
+        </div>
+        <div>
+          <div class="panel" style="background:var(--panel-2)">
+            <div class="panel-h"><h3>Details</h3></div>
+            <div class="cuerpo">
+              <dl class="datos">
+                <dt>Client</dt><dd>Client Alpha · Project Claims</dd>
+                <dt>Family</dt><dd>Insurance group</dd>
+                <dt>Sponsor</dt><dd>Head of QA (client)</dd>
+                <dt>Manager</dt><dd>Rafa R.</dd>
+                <dt>Priority</dt><dd><span class="chip bad">High</span></dd>
+                <dt>Dates</dt><dd>12 Jan → 20 Feb 2027</dd>
+                <dt>Amount</dt><dd class="mono">40K€</dd>
+                <dt>Technology</dt><dd>Jira · Azure OpenAI</dd>
+                <dt>Inform</dt><dd>Sector lead · AS contact</dd>
+              </dl>
+            </div>
+          </div>
+          <div class="sec" style="margin-top:22px"><h2 style="font-size:16px">Attachments</h2></div>
+          <ul class="filas panel">
+            <li><span class="etq">PPTX</span><div class="t">Proposal_v0.3</div><div class="der muted" style="font-size:12px">Presentation</div></li>
+            <li><span class="etq">XLSX</span><div class="t">Estimate_v0.1</div><div class="der muted" style="font-size:12px">Estimate</div></li>
+            <li><span class="etq">M4A</span><div class="t">Call with sponsor</div><div class="der muted" style="font-size:12px">Audio · transcribed</div></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>

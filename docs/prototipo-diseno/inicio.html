@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nicole · Home (prototipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-app="nicole" data-page="inicio" data-miga="Nicole / <b>Home</b>" data-top='<button class="btn sm">🎙 New from audio</button><button class="btn oscuro sm">+ New request <kbd>N</kbd></button>'>
+<div class="vista">
+  <section class="hero">
+    <div class="izq">
+      <span class="cmd">Thu 11 Dec · week 50</span>
+      <h1>What needs you<br>today.</h1>
+      <p>Three lines are waiting for an estimate, two requests have no one assigned and the Client Beta PoC ends next Friday.</p>
+      <div class="botones"><a class="btn" href="kanban.html">Open Kanban <kbd>K</kbd></a><a class="btn out" href="gantt.html">Gantt <kbd>G</kbd></a></div>
+    </div>
+    <div class="rej">
+      <div class="lima"><span class="lab">Active requests</span><span class="val">24</span></div>
+      <div><span class="lab">PoCs running</span><span class="val">6<small>2 end ≤ 14 d</small></span></div>
+      <div><span class="lab">Pipeline value</span><span class="val">1,8MM€</span></div>
+      <div><span class="lab">Team load · 4 weeks</span><span class="val">82%<small>1 over 100%</small></span></div>
+    </div>
+  </section>
+
+  <div style="height:22px"></div>
+  <section class="bloque">
+    <div class="tit"><span class="num">01</span><h2>Lines to estimate</h2><span class="chip warn" style="margin-left:auto">3 waiting</span></div>
+    <p>Each request line needs effort per role before it can be costed and planned.</p>
+    <div class="dentro panel">
+      <ul class="filas">
+        <li><span class="id">NIC-031</span><div><div class="t"><b>AI test case generator</b> · Client Alpha</div><div class="s">PoC · Test Design agency · Architect + Builder</div></div><div class="der"><span class="avs"><span class="av">AR</span><span class="av">CT</span></span><button class="btn sm">Estimate</button></div></li>
+        <li><span class="id">NIC-029</span><div><div class="t"><b>Requirements quality checker</b> · Client Gamma</div><div class="s">Implementation · Test Management domain</div></div><div class="der"><span class="avs"><span class="av">BS</span></span><button class="btn sm">Estimate</button></div></li>
+        <li><span class="id">NIC-027</span><div><div class="t"><b>Self-healing locators demo</b> · Internal</div><div class="s">Demo · Engineering domain</div></div><div class="der"><span class="avs"><span class="av">DU</span></span><button class="btn sm">Estimate</button></div></li>
+      </ul>
+    </div>
+  </section>
+  <section class="bloque">
+    <div class="tit"><span class="num">02</span><h2>Requests without owner</h2><span class="chip" style="margin-left:auto">2</span></div>
+    <p>New requests come in from text, audio or attachments. Assign a manager so they move to analysis.</p>
+    <div class="dentro panel">
+      <ul class="filas">
+        <li><span class="id">NIC-033</span><div><div class="t"><b>Synthetic test data for onboarding</b> · Client Delta</div><div class="s">Created from audio · 2 h ago</div></div><div class="der"><span class="chip">New</span><button class="btn sm">Assign</button></div></li>
+        <li><span class="id">NIC-032</span><div><div class="t"><b>Teach the Test Design agency</b> · Client Alpha</div><div class="s">Created from e-mail attachment · yesterday</div></div><div class="der"><span class="chip">New</span><button class="btn sm">Assign</button></div></li>
+      </ul>
+    </div>
+  </section>
+  <section class="bloque">
+    <div class="tit"><span class="num">03</span><h2>Ending soon</h2></div>
+    <p>PoCs and implementations whose end date falls in the next 14 days.</p>
+    <div class="dentro celdas c3">
+      <div class="kpi"><div class="lab">NIC-024 · PoC</div><div style="font-weight:500;margin:10px 0 6px">Visual regression with AI · Client Beta</div><div class="delta">Ends 19 Dec · 85% done</div><div class="medidor" style="margin-top:10px"><i style="width:85%"></i></div></div>
+      <div class="kpi"><div class="lab">NIC-021 · Implementation</div><div style="font-weight:500;margin:10px 0 6px">Test report summariser · Client Gamma</div><div class="delta">Ends 23 Dec · 60% done</div><div class="medidor" style="margin-top:10px"><i style="width:60%"></i></div></div>
+      <div class="kpi"><div class="lab">NIC-019 · Support</div><div style="font-weight:500;margin:10px 0 6px">Agency onboarding · Client Epsilon</div><div class="delta">Ends 24 Dec · 40% done</div><div class="medidor" style="margin-top:10px"><i style="width:40%"></i></div></div>
+    </div>
+  </section>
+  <div class="franja"></div>
+  <p class="muted" style="font-size:12.5px">Prototipo estático · datos inventados para ilustrar el diseño.</p>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>
