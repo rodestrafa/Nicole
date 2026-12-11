@@ -1,5 +1,15 @@
 # Cambios
 
+## 1.5.0 · 11/12/2026
+
+**Nuevo diseño** (inspirado en LocalCan y Clears, a partir del prototipo de `docs/prototipo-diseno/`). Solo estilos: no cambia la lógica, la API ni la base de datos. Va sobre la 1.4.1 (lo que hay en producción).
+
+- Nueva capa `public/diseno-v2.css`, cargada después de `styles.css`. Nicole = estilo LocalCan: piedra cálida, bloque verde bosque en el Home y lima #A7E68F en el botón principal; en oscuro, bosque de noche con lima.
+- Tipografía Inter (texto) y JetBrains Mono (etiquetas, cabeceras de tabla y de columna, fecha del Home), **servidas desde la propia app** en `public/vendor/fonts/` (licencia OFL incluida), porque la CSP solo permite fuentes propias.
+- Tablero con columnas unidas por líneas finas, tarjetas planas; KPI del Home en una rejilla de celdas; Home sin orbes animados (fondo de puntos); mapa de vínculos con fondo de puntos; botón principal con halo; subrayado tipo rotulador en `mark`.
+- Contraste WCAG AA revisado con axe en tema claro y oscuro (también colores fijos de especialidad y de cliente en claro).
+- **Marcha atrás:** quitar la línea `<link rel="stylesheet" href="/diseno-v2.css">` de `public/index.html` y volver a desplegar.
+
 ## 1.4.1 · 10/12/2026
 
 Correcciones de la auditoría pre-producción de 20 puntos (informe en la carpeta del proyecto `auditoria-preprod-20261210/`). Sin cambios de datos: una columna (`sesiones.ultimo_uso`) y una tabla nueva (`limites`).

@@ -1,0 +1,150 @@
+/* ==========================================================================
+   Diseño v2 (rediseño 11/12/2026) · capa visual sobre styles.css
+   Inspirado en Clears (Charlize: negro, líneas finas, lavanda con halo) y en
+   LocalCan (Nicole: piedra cálida, verde bosque, lima). Solo estilos: no toca
+   la lógica. Para volver al diseño anterior basta con quitar el <link> de
+   index.html que carga este fichero.
+   Fuentes servidas desde la propia app (la CSP solo permite font-src 'self').
+   ========================================================================== */
+
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/vendor/fonts/inter-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("/vendor/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("/vendor/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2"); }
+
+:root {
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius: 8px; --r-sm: 5px;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* ---------- Charlize · oscuro (Clears) ---------- */
+:root[data-theme="oscuro"] {
+  --bg: #09090b; --bg-2: #0e0e11; --panel: #131317; --panel-2: #1a1a20; --text: #ededf2; --muted: #9a9aa6; --line: #24242b; --line-2: #34343d;
+  --brand: #bf8dff; --brand-soft: rgba(191, 141, 255, .12); --brand-glow: rgba(191, 141, 255, .32); --field: #6e6e7b; --brand-ink: #14091f;
+  --fill: #bf8dff; --halo: 0 0 26px rgba(191, 141, 255, .26);
+  --ok: #7fe0a8; --ok-soft: rgba(127, 224, 168, .12); --warn: #ffb86b; --warn-soft: rgba(255, 184, 107, .13);
+  --bad: #ff7d88; --bad-soft: rgba(255, 125, 136, .13); --info: #7cc4ff; --info-soft: rgba(124, 196, 255, .12);
+  --c-propuesto: #bf8dff; --c-enviado: #7cc4ff; --c-entrevista: #ffb86b; --c-apagado: #55555f; --c-sugerido: #f58ac8;
+  --puntos: radial-gradient(#26262e 1px, transparent 1px) 0 0 / 22px 22px;
+  --shadow: none; --shadow-up: 0 18px 40px rgba(0, 0, 0, .55);
+}
+/* ---------- Charlize · claro ---------- */
+:root[data-theme="claro"] {
+  --bg: #f6f6f4; --bg-2: #efefec; --panel: #ffffff; --panel-2: #f4f4f2; --text: #17171b; --muted: #5c5c66; --line: #e2e2de; --line-2: #cdcdc8;
+  --brand: #6a3fd1; --brand-soft: rgba(106, 63, 209, .08); --brand-glow: rgba(106, 63, 209, .22); --field: #85858f; --brand-ink: #ffffff;
+  --fill: #6a3fd1; --halo: 0 0 22px rgba(106, 63, 209, .18);
+  --puntos: radial-gradient(#d9d9d4 1px, transparent 1px) 0 0 / 22px 22px;
+  --shadow: none; --shadow-up: 0 16px 36px rgba(20, 20, 30, .14);
+}
+
+/* ---------- Nicole · claro (LocalCan) ---------- */
+:root[data-app="nicole"][data-theme="claro"] {
+  --bg: #e9e7e3; --bg-2: #e1ded9; --panel: #f6f5f3; --panel-2: #efede9; --text: #1c1917; --muted: #57524c; --line: #d6d2cc; --line-2: #bfb9b1;
+  --brand: #1f5a2c; --brand-soft: rgba(31, 90, 44, .09); --brand-glow: rgba(31, 90, 44, .22); --field: #8a837b; --brand-ink: #0b1d0b;
+  --fill: #a7e68f; --halo: none; --bosque: #0f2214; --bosque-l: #2b4a33; --bosque-t: #e6f2e0; --bosque-m: #a9c2ab;
+  --ok: #256b34; --ok-soft: #dbeed3; --warn: #8a5a00; --warn-soft: #f5e7c6; --bad: #b3261e; --bad-soft: #f6dcd8; --info: #1f5f8b; --info-soft: #d9e8f2;
+  --puntos: radial-gradient(#cfcac3 1px, transparent 1px) 0 0 / 22px 22px;
+}
+/* ---------- Nicole · oscuro (bosque de noche) ---------- */
+:root[data-app="nicole"][data-theme="oscuro"] {
+  --bg: #0a110c; --bg-2: #0e1711; --panel: #121d15; --panel-2: #18261c; --text: #e8f0e4; --muted: #98ab9a; --line: #213325; --line-2: #2f4834;
+  --brand: #a7e68f; --brand-soft: rgba(167, 230, 143, .11); --brand-glow: rgba(167, 230, 143, .3); --field: #5f7a63; --brand-ink: #0b1d0b;
+  --fill: #a7e68f; --halo: 0 0 24px rgba(167, 230, 143, .18); --bosque: #13261a; --bosque-l: #2b4a33; --bosque-t: #e6f2e0; --bosque-m: #a9c2ab;
+  --ok: #8fdc9c; --ok-soft: rgba(143, 220, 156, .12); --warn: #f2c26b; --warn-soft: rgba(242, 194, 107, .13);
+  --bad: #ff8a80; --bad-soft: rgba(255, 138, 128, .13); --info: #8cc8f0; --info-soft: rgba(140, 200, 240, .12);
+  --puntos: radial-gradient(#1f3124 1px, transparent 1px) 0 0 / 22px 22px;
+}
+
+/* ---------- Tipografía ---------- */
+h1 { font-size: 26px; font-weight: 400; letter-spacing: -.025em; }
+:root:not([data-app="nicole"]) main h1 { font-weight: 300; }
+:root[data-app="nicole"] main h1 { font-family: var(--mono); font-weight: 400; letter-spacing: -.04em; }
+h2 { font-weight: 500; letter-spacing: -.015em; }
+.nav-h, table.t th, .col h3, .hero-fecha, .mapa-col .h-col { font-family: var(--mono); font-weight: 500; text-transform: uppercase; letter-spacing: .1em; }
+.nav-h { font-size: 10.5px; padding-top: 6px; }
+table.t th { font-size: 10.5px; }
+kbd, .lista-atajos kbd, .side kbd { font-family: var(--mono); font-weight: 400; border-radius: 3px; background: var(--bg-2); }
+input.link { font-family: var(--mono); }
+
+/* ---------- Menú lateral ---------- */
+.side { background: var(--bg-2); }
+.logo-r { background: transparent; border: 1px solid var(--line-2); border-radius: 5px; box-shadow: none; color: var(--brand); font-family: var(--mono); font-weight: 500; }
+:root[data-app="nicole"] .logo-r { background: var(--bosque); border-color: var(--bosque); color: #a7e68f; }
+.side .buscar { border-color: var(--line); }
+.side nav a { border-radius: 4px; }
+.side nav a.on { background: var(--panel-2); font-weight: 500; }
+.side nav a.on::before { width: 2px; border-radius: 0; box-shadow: var(--halo); }
+.side nav a em { border-radius: 3px; font-family: var(--mono); font-weight: 500; }
+.avatar { background: var(--panel-2); color: var(--text); border-color: var(--line-2); }
+
+/* ---------- Piezas básicas ---------- */
+.panel { box-shadow: none; }
+.badge { border-radius: 4px; font-weight: 500; }
+button, .btn { border-radius: var(--r-sm); border-color: var(--line-2); background: var(--panel); }
+button:hover { border-color: var(--field); background: var(--panel-2); }
+button.primary { background: var(--fill); color: var(--brand-ink); border-color: transparent; box-shadow: var(--halo); font-weight: 600; }
+:root:not([data-app="nicole"]) button.primary { font-family: var(--mono); font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; }
+button.primary:hover { filter: brightness(1.06); background: var(--fill); }
+button.ghost { background: transparent; }
+input, select, textarea { background: var(--bg-2); }
+input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px var(--brand-soft); }
+mark { background: var(--brand-soft); color: var(--text); box-shadow: inset 0 -.55em 0 var(--brand-glow); padding: 0 2px; }
+:root[data-app="nicole"][data-theme="claro"] mark { background: #f3f08a; box-shadow: none; }
+.tabs a.on { font-weight: 500; }
+.modal { border-radius: 10px; }
+
+/* ---------- Tablero ---------- */
+.kanban { gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; overflow-x: auto; }
+.kanban > .col { border: 0; border-right: 1px solid var(--line); border-radius: 0; background: transparent; }
+.kanban > .col:last-child { border-right: 0; }
+.col h3 { font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); padding: 13px 14px; margin-bottom: 8px; }
+.col h3 .badge { font-family: var(--mono); background: transparent; color: var(--muted); padding: 0; }
+.card { border-radius: 6px; background: var(--bg-2); box-shadow: none; }
+.card:hover { transform: none; box-shadow: none; border-color: var(--line-2); background: var(--panel-2); }
+.card .t { font-weight: 500; }
+.caja, .persona { box-shadow: none; }
+
+/* ---------- Home ---------- */
+.home-hero { border-radius: 10px; background: var(--puntos), var(--bg-2); }
+.hero-fondo .orbe, .hero-fondo .barrido { display: none; }
+.hero-fondo .rejilla { opacity: .35; animation: none; }
+.home-hero h1 { font-weight: 300; letter-spacing: -.03em; }
+.home-hero .grad { background: none; color: var(--muted); -webkit-text-fill-color: currentColor; }
+.hero-fecha { display: inline-block; font-size: 10.5px; color: var(--muted); border: 1px solid var(--line-2); border-radius: 3px; padding: 3px 7px; background: var(--panel); }
+:root[data-app="nicole"] .home-hero { background: var(--bosque); border-color: var(--bosque); color: var(--bosque-t); }
+:root[data-app="nicole"] .home-hero h1 { font-family: var(--mono); font-weight: 400; color: #fff; }
+:root[data-app="nicole"] .home-hero .grad { color: #a7e68f; }
+:root[data-app="nicole"] .home-hero .hero-sub { color: var(--bosque-m); opacity: 1; }
+:root[data-app="nicole"] .home-hero .hero-fecha { background: transparent; border-color: var(--bosque-l); color: var(--bosque-t); }
+:root[data-app="nicole"] .home-hero .hero-fondo .rejilla { display: none; }
+:root[data-app="nicole"] .home-hero button:not(.primary) { background: transparent; color: #fff; border-color: var(--bosque-l); }
+:root[data-app="nicole"] .home-hero a:not(button) { color: #a7e68f; }
+
+.kpis { gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+.kpi a { border-radius: 0; border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; background: transparent; padding: 18px 18px 16px; }
+.kpi a::before { display: none; }
+.kpi a:hover, .kpi a:focus-visible { transform: none; box-shadow: none; background: var(--panel-2); border-color: var(--line); }
+.kpi-n { font-weight: 300; font-size: 38px; letter-spacing: -.03em; order: 2; margin: 10px 0 4px; }
+:root[data-app="nicole"] .kpi-n { font-family: var(--mono); font-weight: 400; letter-spacing: -.05em; }
+.kpi-t { font-family: var(--mono); font-weight: 500; font-size: 11.5px; letter-spacing: .02em; color: var(--muted); order: 1; }
+.kpi-s { order: 3; }
+.kpi.cargando-k { border-radius: 0; }
+.actividad .punto { border-radius: 0; width: 7px; height: 7px; box-shadow: var(--halo); }
+
+/* ---------- Mapa de vínculos ---------- */
+.mapa { background: var(--puntos), var(--panel); }
+.nodo { border-radius: 6px; box-shadow: none; background: var(--bg-2); }
+
+/* ---------- Movimiento reducido ---------- */
+@media (prefers-reduced-motion: reduce) { .card, .kpi a { transition: none; } }
+
+/* Ajustes tras revisar las capturas */
+.card select { max-width: 100%; }
+:root[data-app="nicole"][data-theme="claro"] .card { background: #fbfaf8; }
+:root[data-app="nicole"][data-theme="claro"] .card:hover { background: #ffffff; }
+:root[data-app="nicole"] .home-hero .btn:not(.primary), :root[data-app="nicole"] .home-hero a.btn { background: transparent; color: #fff; border-color: var(--bosque-l); }
+/* Contraste AA en claro: colores fijos de especialidad y del cliente */
+:root[data-theme="claro"] .badge.esp.esp-back { color: #0b6b50; border-color: #20b48a; }
+:root[data-theme="claro"] .badge.esp.esp-performance { color: #8a5400; }
+:root[data-theme="claro"] .badge.esp.esp-front_app { color: #7a2fd0; }
+:root[data-theme="claro"] { --cli-1: #0b7364; }

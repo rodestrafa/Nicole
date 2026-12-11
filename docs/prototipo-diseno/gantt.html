@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nicole · Gantt (prototipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-app="nicole" data-page="gantt" data-miga="Requests / <b>Gantt</b>" data-top='<button class="btn sm">By request</button><button class="btn sm fant">By person</button>'>
+<div class="vista" style="max-width:none">
+  <div class="cab">
+    <div><span class="etq">Dec 2026 – Feb 2027</span><h1 style="margin-top:12px">Who is doing what, and when</h1></div>
+    <div class="acciones"><div class="leyenda-t"><span><i class="t-poc"></i>PoC</span><span><i class="t-impl"></i>Implementation</span><span><i class="t-demo"></i>Demo</span><span><i class="t-inv"></i>Research</span><span><i class="t-sop"></i>Support</span></div></div>
+  </div>
+  <div class="gantt">
+    <div class="g-fila g-cab"><div>Request</div><div>W49</div><div class="hoy">W50</div><div>W51</div><div>W52</div><div>W1</div><div>W2</div><div>W3</div><div>W4</div><div>W5</div><div>W6</div><div>W7</div><div>W8</div></div>
+    <div class="g-fila"><div class="nom"><b>Visual regression with AI</b><span>NIC-024 · Client Beta</span></div><div class="g-pista"><span class="g-hoy" style="left:12.5%"></span><span class="g-barra t-poc" style="left:0;width:25%">DU · AR · 85%</span></div></div>
+    <div class="g-fila"><div class="nom"><b>Test report summariser</b><span>NIC-021 · Client Gamma</span></div><div class="g-pista"><span class="g-hoy" style="left:12.5%"></span><span class="g-barra t-impl" style="left:0;width:33%">BS · CT · 60%</span></div></div>
+    <div class="g-fila"><div class="nom"><b>Agency onboarding</b><span>NIC-019 · Client Epsilon</span></div><div class="g-pista"><span class="g-hoy" style="left:12.5%"></span><span class="g-barra t-sop" style="left:0;width:33%">AR</span></div></div>
+    <div class="g-fila"><div class="nom"><b>Agentic exploratory testing</b><span>NIC-025 · Internal</span></div><div class="g-pista"><span class="g-hoy" style="left:12.5%"></span><span class="g-barra t-inv" style="left:33.3%;width:25%">CT</span></div></div>
+    <div class="g-fila"><div class="nom"><b>Defect triage assistant</b><span>NIC-026 · Client Beta</span></div><div class="g-pista"><span class="g-hoy" style="left:12.5%"></span><span class="g-barra t-impl" style="left:41.6%;width:50%">AR · BS · 96K€</span></div></div>
+    <div class="g-fila"><div class="nom"><b>AI test case generator</b><span>NIC-031 · Client Alpha · to estimate</span></div><div class="g-pista"><span class="g-hoy" style="left:12.5%"></span><span class="g-barra" style="left:41.6%;width:33%;border:1px dashed var(--line-2);color:var(--muted)">Tentative</span></div></div>
+    <div class="g-fila"><div class="nom"><b>Self-healing locators</b><span>NIC-027 · Internal</span></div><div class="g-pista"><span class="g-hoy" style="left:12.5%"></span><span class="g-barra t-demo" style="left:25%;width:8.3%">DU</span></div></div>
+  </div>
+  <div class="sec"><span class="num">01</span><h2>Load per person · next 4 weeks</h2></div>
+  <div class="celdas c4">
+    <div class="kpi"><div class="lab">Alba R.</div><div class="val">112%</div><div class="medidor"><i style="width:100%;background:var(--bad)"></i></div><div class="delta" style="margin-top:8px">Over capacity in W51</div></div>
+    <div class="kpi"><div class="lab">Bruno S.</div><div class="val">90%</div><div class="medidor"><i style="width:90%"></i></div></div>
+    <div class="kpi"><div class="lab">Celia T.</div><div class="val">75%</div><div class="medidor"><i style="width:75%"></i></div></div>
+    <div class="kpi"><div class="lab">Diego U.</div><div class="val">50%</div><div class="medidor"><i style="width:50%"></i></div><div class="delta" style="margin-top:8px">Holidays W52</div></div>
+  </div>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>
