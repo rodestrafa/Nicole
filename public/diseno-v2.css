@@ -151,3 +151,42 @@ mark { background: var(--brand-soft); color: var(--text); box-shadow: inset 0 -.
 :root[data-theme="claro"] .badge.esp.esp-performance { color: #8a5400; }
 :root[data-theme="claro"] .badge.esp.esp-front_app { color: #7a2fd0; }
 :root[data-theme="claro"] { --cli-1: #0b7364; }
+/* ---------- 12/12 · Móvil: tablas, tablero y gantt como tarjetas apiladas ---------- */
+@media (max-width: 760px) {
+  table.t, table.t thead, table.t tbody { display: block; width: 100%; }
+  table.t tr:has(> th) { display: none; }
+  table.t tr { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 10px; padding: 4px 12px; }
+  table.t td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border: 0; padding: 7px 0; min-width: 0; overflow-wrap: anywhere; text-align: right; }
+  table.t td + td { border-top: 1px solid var(--line); }
+  table.t td[data-label]::before { content: attr(data-label); flex: none; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); text-align: left; padding-top: 2px; }
+  table.t td:empty, table.t td.sel { display: none; }
+  .tabla-scroll { overflow: visible; }
+
+  .kanban { display: flex; flex-direction: column; gap: 14px; overflow: visible; margin: 0; padding: 0; scroll-snap-type: none; grid-template-columns: none; }
+  .kanban > .col { width: auto; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+  .kanban > .col .hueco { min-height: 48px; }
+
+  .gantt { overflow: visible; }
+  .gantt .g-cab { display: none; }
+  .gantt .g-fila { grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 10px; background: var(--panel); overflow: hidden; }
+  .gantt .g-lbl { border-right: 0; border-bottom: 1px solid var(--line); }
+  .gantt .g-pista { min-height: 34px; }
+}
+
+/* Menú lateral de Charlize en pantallas bajas: grupos poco usados plegados por defecto */
+@media (min-width: 901px) and (max-height: 820px) {
+  .side .nav-grupo[data-plegado="1"]:not(:has(a.on)) > a { display: none; }
+  .side .nav-grupo[data-plegado] > .nav-h { cursor: pointer; display: flex; justify-content: space-between; align-items: center; border-radius: 4px; }
+  .side .nav-grupo[data-plegado] > .nav-h::after { content: "▸"; font-size: 11px; color: var(--muted); }
+  .side .nav-grupo[data-plegado="0"] > .nav-h::after { content: "▾"; }
+  .side .nav-grupo[data-plegado] > .nav-h:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+}
+
+/* Primer acceso y login: centrados (la hoja base los dejaba pegados a la izquierda) */
+main.auth { margin-left: auto; margin-right: auto; }
+/* Barra inferior móvil de Nicole: etiquetas cortas */
+@media (max-width: 900px) {
+  .side nav a[href="#/perfil"] span, .side nav a[href="#/maestros"] span { font-size: 0; }
+  .side nav a[href="#/perfil"] span::after { content: "Profile"; font-size: 11px; }
+  .side nav a[href="#/maestros"] span::after { content: "Lists"; font-size: 11px; }
+}
