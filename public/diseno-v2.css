@@ -138,6 +138,9 @@ mark { background: var(--brand-soft); color: var(--text); box-shadow: inset 0 -.
 /* ---------- Movimiento reducido ---------- */
 @media (prefers-reduced-motion: reduce) { .card, .kpi a { transition: none; } }
 
+/* Revisión 12/12: nombre de usuario del pie del menú con elipsis en vez de cortarse a mitad */
+.side .yo > span:last-child { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Ajustes tras revisar las capturas */
 .card select { max-width: 100%; }
 :root[data-app="nicole"][data-theme="claro"] .card { background: #fbfaf8; }
