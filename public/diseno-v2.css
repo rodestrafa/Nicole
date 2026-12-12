@@ -187,6 +187,6 @@ main.auth { margin-left: auto; margin-right: auto; }
 /* Barra inferior móvil de Nicole: etiquetas cortas */
 @media (max-width: 900px) {
   .side nav a[href="#/perfil"] span, .side nav a[href="#/maestros"] span { font-size: 0; }
-  .side nav a[href="#/perfil"] span::after { content: "Profile"; font-size: 11px; }
-  .side nav a[href="#/maestros"] span::after { content: "Lists"; font-size: 11px; }
+  .side nav a[href="#/perfil"] span::after { content: "Perfil"; font-size: 11px; }
+  .side nav a[href="#/maestros"] span::after { content: "Listas"; font-size: 11px; }
 }
