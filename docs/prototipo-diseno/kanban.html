@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nicole · Kanban (prototipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-app="nicole" data-page="kanban" data-miga="Requests / <b>Kanban</b>" data-top='<button class="btn sm">🎙 New from audio</button><button class="btn oscuro sm">+ New request <kbd>N</kbd></button>'>
+<div class="vista" style="max-width:none">
+  <div class="cab">
+    <div><span class="etq">24 active · 1,8MM€</span><h1 style="margin-top:12px">Requests by status</h1></div>
+  </div>
+  <div class="filtros">
+    <button class="btn sm">Sector ▾</button><button class="btn sm">Client family ▾</button><button class="btn sm">Manager ▾</button><button class="btn sm">Type ▾</button><button class="btn sm">Agency ▾</button><button class="btn sm">Technology ▾</button>
+    <div class="leyenda-t" style="margin-left:auto"><span><i class="t-poc"></i>PoC</span><span><i class="t-impl"></i>Implementation</span><span><i class="t-demo"></i>Demo</span><span><i class="t-inv"></i>Research</span><span><i class="t-sop"></i>Support</span></div>
+  </div>
+  <div class="tablero">
+    <section class="col"><div class="col-h">New<span class="n">2</span></div><div class="col-b">
+      <article class="tarj"><div class="arriba"><span class="id">NIC-033</span><span class="chip t-poc" style="border:0">PoC</span></div><h4>Synthetic test data for onboarding</h4><div class="meta">Client Delta · Banking</div><div class="abajo"><span>No owner</span><span style="margin-left:auto" class="mono">—</span></div></article>
+      <article class="tarj"><div class="arriba"><span class="id">NIC-032</span><span class="chip t-sop" style="border:0">Support</span></div><h4>Teach the Test Design agency</h4><div class="meta">Client Alpha · Insurance</div><div class="abajo"><span>No owner</span></div></article>
+    </div></section>
+    <section class="col"><div class="col-h">Assigned · to estimate<span class="n">3</span></div><div class="col-b">
+      <article class="tarj sel"><div class="arriba"><span class="id">NIC-031</span><span class="chip t-poc" style="border:0">PoC</span></div><h4>AI test case generator</h4><div class="meta">Client Alpha · Test Design agency</div><div class="abajo"><span class="chip warn">2 lines</span><span class="avs"><span class="av">AR</span><span class="av">CT</span></span></div></article>
+      <article class="tarj"><div class="arriba"><span class="id">NIC-029</span><span class="chip t-impl" style="border:0">Implementation</span></div><h4>Requirements quality checker</h4><div class="meta">Client Gamma · Public sector</div><div class="abajo"><span class="chip warn">1 line</span><span class="avs"><span class="av">BS</span></span></div></article>
+      <article class="tarj"><div class="arriba"><span class="id">NIC-027</span><span class="chip t-demo" style="border:0">Demo</span></div><h4>Self-healing locators</h4><div class="meta">Internal · Engineering</div><div class="abajo"><span class="chip warn">1 line</span><span class="avs"><span class="av">DU</span></span></div></article>
+    </div></section>
+    <section class="col"><div class="col-h">Planned<span class="n">4</span></div><div class="col-b">
+      <article class="tarj"><div class="arriba"><span class="id">NIC-026</span><span class="chip t-impl" style="border:0">Implementation</span></div><h4>Defect triage assistant</h4><div class="meta">Client Beta · starts 12 Jan</div><div class="abajo"><span class="mono">96K€</span><span class="avs"><span class="av">AR</span><span class="av">BS</span></span></div></article>
+      <article class="tarj"><div class="arriba"><span class="id">NIC-025</span><span class="chip t-inv" style="border:0">Research</span></div><h4>Agentic exploratory testing</h4><div class="meta">Internal · starts 08 Jan</div><div class="abajo"><span class="mono">18K€</span><span class="avs"><span class="av">CT</span></span></div></article>
+      <article class="tarj vacia">+ 2 more</article>
+    </div></section>
+    <section class="col"><div class="col-h">In progress<span class="n">6</span></div><div class="col-b">
+      <article class="tarj"><div class="arriba"><span class="id">NIC-024</span><span class="chip t-poc" style="border:0">PoC</span></div><h4>Visual regression with AI</h4><div class="meta">Client Beta · ends 19 Dec</div><div class="medidor" style="margin-top:10px"><i style="width:85%"></i></div><div class="abajo"><span class="mono">42K€</span><span class="avs"><span class="av">DU</span><span class="av">AR</span></span></div></article>
+      <article class="tarj"><div class="arriba"><span class="id">NIC-021</span><span class="chip t-impl" style="border:0">Implementation</span></div><h4>Test report summariser</h4><div class="meta">Client Gamma · ends 23 Dec</div><div class="medidor" style="margin-top:10px"><i style="width:60%"></i></div><div class="abajo"><span class="mono">120K€</span><span class="avs"><span class="av">BS</span><span class="av">CT</span></span></div></article>
+      <article class="tarj vacia">+ 4 more</article>
+    </div></section>
+    <section class="col"><div class="col-h">Standby<span class="n">1</span></div><div class="col-b">
+      <article class="tarj"><div class="arriba"><span class="id">NIC-015</span><span class="chip t-poc" style="border:0">PoC</span></div><h4>Contract testing copilot</h4><div class="meta">Client Zeta · waiting for sponsor</div></article>
+    </div></section>
+    <section class="col"><div class="col-h">Done<span class="n">8</span></div><div class="col-b">
+      <article class="tarj"><div class="arriba"><span class="id">NIC-012</span><span class="chip ok">Done</span></div><h4>Accessibility audit agent</h4><div class="meta">Client Alpha · closed 28 Nov</div></article>
+      <article class="tarj vacia">+ 7 more</article>
+    </div></section>
+  </div>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>

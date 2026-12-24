@@ -5,7 +5,7 @@ import { validaDias, TIPO_PRIVADO, TIPO_GENERICO } from '../../public/js/ausenci
 import { proponeAsignaciones, lineasDePropuesta } from '../../public/js/asignacion.js';
 import { textoDocumento, MAX_DOCS } from './_documentos.js';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 
 // ---------- Catálogos ----------
 const ROLES = ['admin', 'principal_director', 'director', 'architect', 'pm', 'builder'];

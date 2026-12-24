@@ -356,6 +356,9 @@ test('borrar una request no deja el detalle en el historial', async () => {
 test('límite por IP en el acceso: a partir del 11.º intento en un minuto, 429', async () => {
   const x = cliente();
   const estados = [];
+  // La ventana es el minuto del reloj: si faltan menos de 5 s para que cambie, los 12 intentos se repartirían entre dos ventanas
+  const s = new Date().getSeconds();
+  if (s >= 55) await new Promise((ok) => setTimeout(ok, (61 - s) * 1000));
   for (let i = 0; i < 12; i++) estados.push((await x('login', { method: 'POST', body: { login: `nadie${i}@nttdata.com`, password: 'x' } })).status);
   assert.equal(estados[0], 401);
   assert.ok(estados.includes(429), estados.join(','));

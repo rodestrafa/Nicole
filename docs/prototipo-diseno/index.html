@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nicole · Prototipo de diseño</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-app="nicole"><div class="indice"><span class="etq">Prototipo estático · 11/12/2026 · datos ficticios</span>
+<div class="cab" style="margin-top:16px"><div><h1>Nicole · nuevo diseño</h1><p>Nicole · inspirado en LocalCan (claro cálido, verde bosque, lima) con piezas de Clears. Páginas HTML sin backend: nada se guarda ni se conecta a la base de datos.</p></div></div>
+<div class="celdas pant"><a href="inicio.html"><span class="etq">01 · Home</span><h3>What needs you today</h3><p>Bloque verde bosque con KPI en celdas y secciones numeradas 01/02/03.</p></a>
+<a href="kanban.html"><span class="etq">02 · Kanban</span><h3>Requests by status</h3><p>Seis estados reales de Nicole, color por tipo de demanda e importe en mono.</p></a>
+<a href="gantt.html"><span class="etq">03 · Gantt</span><h3>Who does what, and when</h3><p>Semanas en rejilla, semana actual en lima, carga por persona.</p></a>
+<a href="demanda.html"><span class="etq">04 · Request</span><h3>Request detail</h3><p>Texto rellenado por IA con subrayado, líneas y coste, agencias y adjuntos.</p></a></div>
+  <div class="sec"><span class="num">A</span><h2>Dirección visual</h2></div>
+  <div class="celdas c4">
+    <div><span class="etq">Tipografía</span><p class="soft" style="margin-top:10px;line-height:1.5">Inter para texto. JetBrains Mono para etiquetas, ids, cifras y miga de pan. Charlize: titulares Inter ligera (300) con parte atenuada. Nicole: titulares en mono.</p></div>
+    <div><span class="etq">Color</span><p class="soft" style="margin-top:10px;line-height:1.5">Charlize: negro casi puro, líneas finas y lavanda #BF8DFF con halo (continúa el morado actual). Nicole: piedra cálida, bloque verde bosque y lima #A7E68F. Rojo, ámbar y verde solo para estados.</p></div>
+    <div><span class="etq">Layout</span><p class="soft" style="margin-top:10px;line-height:1.5">Se mantiene menú lateral + vista. Contenido en rejillas de celdas con bordes de 1 px, secciones numeradas 01/02/03 y franjas rayadas como separador.</p></div>
+    <div><span class="etq">Componentes</span><p class="soft" style="margin-top:10px;line-height:1.5">Botones con atajo <kbd>N</kbd>, etiquetas mono en mayúsculas, KPI en celdas, flujo con conectores, tablero con columnas unidas, subrayado tipo rotulador para lo que destaca la IA.</p></div>
+  </div>
+
+  <div class="sec"><span class="num">B</span><h2>Qué tomo de cada referencia</h2></div>
+  <div class="panel"><table class="tabla">
+    <thead><tr><th>Elemento</th><th>LocalCan</th><th>Clears</th><th>Dónde se usa</th></tr></thead>
+    <tbody>
+      <tr><td>Paleta</td><td>Piedra cálida + verde bosque + lima</td><td>Negro + lavanda con halo + naranja</td><td>Nicole = LocalCan · Charlize = Clears</td></tr>
+      <tr><td>Rejilla de celdas con líneas finas</td><td>✓ hero en celdas, logos en celdas</td><td>✓ marcos de 1 px</td><td>KPI de Home, agencias, carga por persona</td></tr>
+      <tr><td>Tipografía mono</td><td>✓ titular en mono</td><td>✓ etiquetas y botones en mayúsculas</td><td>Titulares de Nicole · etiquetas y cifras en ambas</td></tr>
+      <tr><td>Secciones numeradas 01/02/03</td><td>✓</td><td>—</td><td>Home de ambas, ficha</td></tr>
+      <tr><td>Botón con atajo de teclado</td><td>✓ «Start building S»</td><td>—</td><td>Acciones principales (Charlize ya tiene atajos)</td></tr>
+      <tr><td>Subrayado tipo rotulador</td><td>✓ en el testimonio</td><td>—</td><td>Resumen IA / ✦ Emphasize del CV, demanda dictada por audio</td></tr>
+      <tr><td>Banda de anuncio arriba</td><td>✓</td><td>—</td><td>Aviso de versión / mantenimiento</td></tr>
+      <tr><td>Nodos con conectores y puntos</td><td>✓ diagrama «How it works»</td><td>✓ hero con flujo</td><td>Flujo del pipeline y Link map de Charlize</td></tr>
+      <tr><td>Tablero de tareas oscuro</td><td>—</td><td>✓ «Task board»</td><td>Board de Charlize y Kanban de Nicole</td></tr>
+      <tr><td>Franja rayada / patrón</td><td>—</td><td>✓ pattern band</td><td>Separadores de sección</td></tr>
+      <tr><td>Fondo de puntos</td><td>—</td><td>✓ lienzo del hero</td><td>Lienzos (Link map, flujo)</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="sec"><span class="num">C</span><h2>Lo que no encaja (y no he copiado)</h2></div>
+  <div class="panel"><ul class="filas">
+    <li><div><div class="t">Estructura de landing: hero gigante, testimonios, logos de clientes, vídeos, precios, FAQ</div><div class="s">Son webs de marketing; Charlize y Nicole son herramientas de uso diario con mucha densidad de datos. Solo tomo el lenguaje visual.</div></div></li>
+    <li><div><div class="t">Texto gris de bajo contraste y textos mono muy pequeños de Clears</div><div class="s">En tablas y fichas cansa. Subo el contraste del texto secundario y limito la mono a etiquetas cortas y cifras.</div></div></li>
+    <li><div><div class="t">Titulares de Clears con mayúscula en cada palabra</div><div class="s">No casa con los textos de la app; uso mayúscula solo al inicio.</div></div></li>
+    <li><div><div class="t">Mucho aire entre bloques</div><div class="s">Reduzco márgenes: en Board y Kanban la prioridad es ver muchas tarjetas sin scroll.</div></div></li>
+    <li><div><div class="t">Fuentes web de Google</div><div class="s">En el prototipo se cargan de Google Fonts. Si se lleva a producción, conviene servirlas desde la propia app por si la red corporativa las bloquea.</div></div></li>
+    <li><div><div class="t">Tema claro/oscuro</div><div class="s">El prototipo enseña un tema por app. Las apps actuales tienen ambos; al implantar, cada app tendría su variante clara u oscura.</div></div></li>
+  </ul></div>
+<div class="franja" style="margin-inline:0"></div></div></body></html>
