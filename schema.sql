@@ -20,8 +20,10 @@ CREATE TABLE IF NOT EXISTS usuarios (
 CREATE TABLE IF NOT EXISTS sesiones (
   token TEXT PRIMARY KEY,
   email TEXT NOT NULL,
-  expira TEXT NOT NULL
+  expira TEXT NOT NULL,
+  ultimo_uso TEXT
 );
+CREATE TABLE IF NOT EXISTS limites (clave TEXT NOT NULL, ventana INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (clave, ventana));
 CREATE TABLE IF NOT EXISTS invitaciones (
   token TEXT PRIMARY KEY,
   rol TEXT NOT NULL DEFAULT 'builder',

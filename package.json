@@ -12,7 +12,7 @@
     "test:ui": "./scripts/probar.sh ui"
   },
   "devDependencies": {
-    "wrangler": "4.169.0",
+    "wrangler": "4.173.1",
     "eslint": "9.39.5",
     "@eslint/js": "9.39.5",
     "globals": "17.14.0",

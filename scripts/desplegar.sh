@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Despliega (o actualiza) Nicole en tu cuenta de Cloudflare. Se puede ejecutar tantas veces como quieras.
 # Uso:  ./scripts/desplegar.sh            (pide el email del administrador la primera vez)
-# El administrador entra con su email y 1111; invita al resto desde Users o con el botón de invitar.
+# El administrador entra con su email y 1111 la primera vez (base de datos nueva); invita al resto desde Users o con el botón de invitar.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,14 +29,8 @@ if [ -z "$DB_ID" ]; then
   echo "    Creada ($DB_ID). Las tablas, los 93 clientes del budget, las 20 agencias y el equipo se crean solos en el primer acceso."
 else
   echo "    Ya existe ($DB_ID)"
-  echo "    Copia de seguridad de los datos actuales…"
-  COPIA="../copias-seguridad/nicole-$(date +%Y%m%d-%H%M)"
-  mkdir -p "$COPIA"
-  for T in demandas demanda_agencias demanda_personas demanda_contactos clientes proyectos agencias personas contactos usuarios eventos ajustes avisos; do
-    if $W d1 execute "$BD" --remote --json --command "SELECT * FROM $T" > "$COPIA/$T.json.tmp" 2>/dev/null; then mv "$COPIA/$T.json.tmp" "$COPIA/$T.json"
-    else mv "$COPIA/$T.json.tmp" "$COPIA/$T.no-disponible.txt"; fi
-  done
-  echo "    Guardada en $COPIA (los adjuntos siguen en R2)"
+  echo "    Copia de seguridad de los datos actuales (todas las tablas; v1.4.1)…"
+  ./scripts/copia_seguridad.sh "../copias-seguridad/nicole-$(date +%Y%m%d-%H%M)"
 fi
 
 echo "3/6 · Almacén de adjuntos (R2)…"

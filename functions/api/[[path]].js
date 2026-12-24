@@ -5,7 +5,7 @@ import { validaDias, TIPO_PRIVADO, TIPO_GENERICO } from '../../public/js/ausenci
 import { proponeAsignaciones, lineasDePropuesta } from '../../public/js/asignacion.js';
 import { textoDocumento, MAX_DOCS } from './_documentos.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 
 // ---------- Catálogos ----------
 const ROLES = ['admin', 'principal_director', 'director', 'architect', 'pm', 'builder'];
@@ -68,7 +68,8 @@ async function log(db, entidad, entidad_id, accion, detalle, usuario) {
 const ESQUEMA = `
 CREATE TABLE IF NOT EXISTS usuarios (email TEXT PRIMARY KEY, usuario TEXT UNIQUE, nombre TEXT, rol TEXT NOT NULL DEFAULT 'builder', hash TEXT NOT NULL, salt TEXT NOT NULL,
   debe_cambiar INTEGER NOT NULL DEFAULT 1, intentos INTEGER NOT NULL DEFAULT 0, bloqueado_hasta TEXT, ultimo_acceso TEXT, preferencias TEXT, creado TEXT NOT NULL DEFAULT (datetime('now')));
-CREATE TABLE IF NOT EXISTS sesiones (token TEXT PRIMARY KEY, email TEXT NOT NULL, expira TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sesiones (token TEXT PRIMARY KEY, email TEXT NOT NULL, expira TEXT NOT NULL, ultimo_uso TEXT);
+CREATE TABLE IF NOT EXISTS limites (clave TEXT NOT NULL, ventana INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (clave, ventana));
 CREATE TABLE IF NOT EXISTS invitaciones (token TEXT PRIMARY KEY, rol TEXT NOT NULL DEFAULT 'builder', creado_por TEXT NOT NULL, creado TEXT NOT NULL DEFAULT (datetime('now')), expira TEXT NOT NULL, usado_por TEXT);
 CREATE TABLE IF NOT EXISTS clientes (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL, codigo TEXT, sector TEXT, client_family TEXT, pais TEXT, activo INTEGER NOT NULL DEFAULT 1,
   origen TEXT DEFAULT 'app', creado TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(nombre, codigo));
@@ -109,6 +110,9 @@ let esquemaOk = false;
 async function ensureSchema(db) {
   if (esquemaOk) return;
   await db.batch(ESQUEMA.split(';').map((s) => s.trim()).filter(Boolean).map((s) => db.prepare(s)));
+  // v1.4.1 (auditoría 10/12): caducidad por inactividad de la sesión (bases de datos creadas antes)
+  const colsS = (await db.prepare('PRAGMA table_info(sesiones)').all()).results.map((c) => c.name);
+  if (!colsS.includes('ultimo_uso')) await db.prepare('ALTER TABLE sesiones ADD COLUMN ultimo_uso TEXT').run();
   if (!(await db.prepare('SELECT 1 FROM clientes LIMIT 1').first())) {
     await db.batch(CLIENTES.map(([n, c, s, f, p]) => db.prepare(`INSERT OR IGNORE INTO clientes (nombre, codigo, sector, client_family, pais, origen) VALUES (?,?,?,?,?, 'budget')`).bind(n, c, s, f, p)));
   }
@@ -831,7 +835,9 @@ function passTemporal() {
   }
   return `${out.slice(0, 4).join('')}-${out.slice(4, 8).join('')}-${out.slice(8).join('')}`;
 }
-const DIAS_SESION = 30;
+// v1.4.1 (auditoría 10/12): la sesión dura como mucho 14 días y caduca tras 24 h sin usar la app
+const DIAS_SESION = 14;
+const HORAS_INACTIVIDAD = 24;
 const ITER = 20000;
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 async function hashPass(pass, saltHex) {
@@ -872,12 +878,12 @@ async function login(db, body) {
     return err('Incorrect username or password', 401);
   }
   const token = nuevoToken();
-  await db.prepare(`INSERT INTO sesiones (token, email, expira) VALUES (?, ?, datetime('now', '+${DIAS_SESION} days'))`).bind(token, u.email).run();
+  await db.prepare(`INSERT INTO sesiones (token, email, expira, ultimo_uso) VALUES (?, ?, datetime('now', '+${DIAS_SESION} days'), datetime('now'))`).bind(token, u.email).run();
   await db.prepare(`UPDATE usuarios SET intentos = 0, bloqueado_hasta = NULL, ultimo_acceso = datetime('now') WHERE email = ?`).bind(u.email).run();
   await db.prepare(`DELETE FROM sesiones WHERE expira < datetime('now')`).run();
   return json({ ok: true, debe_cambiar: !!u.debe_cambiar }, 200, { 'set-cookie': cookieSesion(token, DIAS_SESION * 86400) });
 }
-async function cambiarPassword(db, u, body) {
+async function cambiarPassword(db, u, body, token) {
   const nueva = String(body.nueva || '');
   if (nueva.length < MIN_PASS) return err(ERROR_MIN_PASS);
   if (nueva === PASS_INICIAL || igualSeguro(await hashPass(nueva, u.salt), u.hash)) return err('Choose a password different from the current one');
@@ -888,6 +894,8 @@ async function cambiarPassword(db, u, body) {
   const salt = nuevoSalt();
   await db.prepare('UPDATE usuarios SET usuario = ?, nombre = COALESCE(?, nombre), hash = ?, salt = ?, debe_cambiar = 0 WHERE email = ?')
     .bind(usuario, txt(body.nombre, 120), await hashPass(nueva, salt), salt, u.email).run();
+  // v1.4.1: al cambiar la contraseña se cierran las demás sesiones (otros navegadores)
+  await db.prepare('DELETE FROM sesiones WHERE email = ? AND token <> ?').bind(u.email, token || '').run();
   return json({ ok: true });
 }
 const EMAIL_NTT = /^[^@\s]+@([a-z0-9-]+\.)*nttdata\.com$/i;
@@ -939,7 +947,7 @@ async function resetPassword(db, id, actor) {
 }
 async function bajaUsuario(db, id, actor) {
   if (id === actor) return err('You cannot remove your own access');
-  await db.batch([db.prepare('DELETE FROM sesiones WHERE email = ?').bind(id), db.prepare('DELETE FROM usuarios WHERE email = ?').bind(id)]);
+  await db.batch([db.prepare('DELETE FROM sesiones WHERE email = ?').bind(id), db.prepare('DELETE FROM avisos WHERE email = ?').bind(id), db.prepare('DELETE FROM usuarios WHERE email = ?').bind(id)]);
   await log(db, 'usuario', id, 'baja', null, actor);
   return json({ ok: true });
 }
@@ -971,9 +979,34 @@ function filtraEventos(eventos, rol) {
   return visibles.map((e) => (e.detalle?.includes('importe:') ? { ...e, detalle: e.detalle.replace(RE_IMPORTE, '$1importe edited') } : e));
 }
 
+// ---------- Límites de peticiones por IP (v1.4.1, auditoría 10/12) ----------
+// Rutas sin sesión (login, registro, invitación): 10 por minuto y 60 por hora por IP. Resto: tope suave por instancia.
+const LIMITES = [[60, 10], [3600, 60]];
+async function limitaIP(db, request) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'local';
+  const ahora = Math.floor(Date.now() / 1000);
+  for (const [seg, max] of LIMITES) {
+    const ventana = Math.floor(ahora / seg);
+    const r = await db.prepare('INSERT INTO limites (clave, ventana, n) VALUES (?, ?, 1) ON CONFLICT(clave, ventana) DO UPDATE SET n = n + 1 RETURNING n')
+      .bind(`acceso:${seg}:${ip}`, ventana).first();
+    if (r.n > max) return json({ error: 'Too many attempts from your connection. Wait a few minutes and try again.' }, 429, { 'retry-after': String((ventana + 1) * seg - ahora) });
+  }
+  if (Math.random() < 0.02) await db.prepare('DELETE FROM limites WHERE ventana < ?').bind(Math.floor(ahora / 3600) - 2).run().catch(() => null);
+  return null;
+}
+const RAFAGA = new Map();
+function rafagaExcedida(request) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'local';
+  const min = Math.floor(Date.now() / 60000);
+  const x = RAFAGA.get(ip);
+  if (!x || x.min !== min) { if (RAFAGA.size > 5000) RAFAGA.clear(); RAFAGA.set(ip, { min, n: 1 }); return false; }
+  return ++x.n > 600;
+}
+
 // ---------- Router ----------
 // Rutas sin sesión: versión, login, invitaciones, registro y logout. Devuelve null si no es una de ellas.
 async function rutaPublica(db, request, res, id, m, body) {
+  if ((['login', 'registro'].includes(res) && m === 'POST') || (res === 'invitacion' && m === 'GET')) { const lim = await limitaIP(db, request); if (lim) return lim; }
   if (res === 'login' && m === 'POST') return login(db, body);
   if (res === 'invitacion' && m === 'GET') return json({ valida: !!(await db.prepare(`SELECT 1 FROM invitaciones WHERE token = ? AND usado_por IS NULL AND expira > datetime('now')`).bind(String(id || '')).first()) });
   if (res === 'registro' && m === 'POST') return registro(db, body);
@@ -988,8 +1021,13 @@ async function rutaPublica(db, request, res, id, m, body) {
 // Cuenta de la sesión (cookie) o de la API key para Claude (Authorization: Bearer, generada por el admin en Settings; actúa con rol director)
 async function cuentaDe(db, request) {
   const t = tokenCookie(request);
-  const cuenta = t ? await db.prepare(`SELECT u.* FROM sesiones s JOIN usuarios u ON u.email = s.email WHERE s.token = ? AND s.expira > datetime('now')`).bind(t).first() : null;
-  if (cuenta) return cuenta;
+  const cuenta = t ? await db.prepare(`SELECT u.* FROM sesiones s JOIN usuarios u ON u.email = s.email WHERE s.token = ? AND s.expira > datetime('now')
+    AND (s.ultimo_uso IS NULL OR s.ultimo_uso > datetime('now', ?))`).bind(t, `-${HORAS_INACTIVIDAD} hours`).first() : null;
+  if (cuenta) {
+    // Se apunta el uso como mucho cada 5 minutos
+    await db.prepare(`UPDATE sesiones SET ultimo_uso = datetime('now') WHERE token = ? AND (ultimo_uso IS NULL OR ultimo_uso < datetime('now', '-5 minutes'))`).bind(t).run();
+    return { ...cuenta, sesion_token: t };
+  }
   const bearer = (request.headers.get('Authorization') || '').match(/^Bearer\s+([a-f0-9]{48})$/i)?.[1];
   if (!bearer) return null;
   const h = await db.prepare(`SELECT valor FROM ajustes WHERE clave = 'api_token_hash'`).first();
@@ -1014,8 +1052,9 @@ async function borraDemanda(db, env, id, user) {
   if (!d) return err('Demand not found', 404);
   const adj = (await db.prepare('SELECT clave_r2 FROM adjuntos WHERE demanda_id = ? AND clave_r2 IS NOT NULL').bind(id).all()).results;
   if (env.ADJUNTOS) await Promise.all(adj.map((a) => env.ADJUNTOS.delete(a.clave_r2)));
-  await db.batch(['demanda_agencias', 'demanda_personas', 'demanda_contactos', 'adjuntos', 'avisos'].map((tb) => db.prepare(`DELETE FROM ${tb} WHERE demanda_id = ?`).bind(id))
-    .concat(db.prepare('DELETE FROM demandas WHERE id = ?').bind(id)));
+  // v1.4.1: también las skills de la demanda y el detalle del historial (puede llevar datos del cliente)
+  await db.batch(['demanda_agencias', 'demanda_personas', 'demanda_contactos', 'demanda_skills', 'adjuntos', 'avisos'].map((tb) => db.prepare(`DELETE FROM ${tb} WHERE demanda_id = ?`).bind(id))
+    .concat(db.prepare(`UPDATE eventos SET detalle = '[deleted]' WHERE entidad = 'demanda' AND entidad_id = ?`).bind(String(id)), db.prepare('DELETE FROM demandas WHERE id = ?').bind(id)));
   await log(db, 'demanda', id, 'borrada', `“${d.titulo}”`, user);
   return json({ ok: true });
 }
@@ -1236,7 +1275,7 @@ async function rutaPrivada(cuenta, { db, env, url, m, res, id, sub, body }) {
   try { prefs = JSON.parse(cuenta.preferencias || '{}') || {}; } catch { /* preferencias corruptas: se empieza de cero */ }
   if (res === 'me') return json({ email: user, usuario: cuenta.usuario, nombre: cuenta.nombre, rol, admin: isAdmin, debe_cambiar: !!cuenta.debe_cambiar, preferencias: prefs,
     permisos: Object.fromEntries(Object.keys(PERMISOS).map((k) => [k, puede(rol, k)])) });
-  if (res === 'password' && m === 'POST') return cambiarPassword(db, cuenta, body);
+  if (res === 'password' && m === 'POST') return cambiarPassword(db, cuenta, body, cuenta.sesion_token);
   if (cuenta.debe_cambiar) return err('You must change your password before continuing', 403);
   const r = Object.hasOwn(RUTAS, res) ? await RUTAS[res]({ db, env, url, m, id, sub, body, user, rol, isAdmin, prefs }) : undefined;
   if (r) return r;
@@ -1253,6 +1292,7 @@ export async function onRequest({ request, env, params }) {
   if (res === 'version') return json({ version: APP_VERSION });
   try {
     await ensureSchema(db);
+    if (rafagaExcedida(request)) return err('Too many requests. Wait a minute and try again.', 429);
     await asegurarAdmin(db, env);
     const body = ['POST', 'PUT'].includes(m) ? await request.json().catch(() => ({})) : {};
     const publica = await rutaPublica(db, request, res, id, m, body);

@@ -7,12 +7,15 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8788';
 const ADMIN = process.env.ADMIN_EMAIL || 'admin@test.local';
 
 // Cliente mínimo con su propia cookie de sesión
+// Cada cliente simula su propia IP (CF-Connecting-IP): el límite de intentos de acceso por IP (v1.4.1) no mezcla clientes
+let ipN = 0;
 function cliente() {
   let cookie = '';
+  const ip = `10.0.0.${++ipN}`;
   return async function llama(path, { method = 'GET', body, headers = {} } = {}) {
     const r = await fetch(`${BASE}/api/${path}`, {
       method,
-      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...headers },
+      headers: { 'cf-connecting-ip': ip, ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
     const sc = r.headers.get('set-cookie');
@@ -326,4 +329,35 @@ test('backup del admin', async () => {
   assert.equal(b.status, 200);
   assert.equal(b.data.app, 'nicole');
   assert.ok(Array.isArray(b.data.demandas));
+});
+
+// ---------- v1.4.1 (auditoría 10/12) ----------
+test('cambiar la contraseña cierra las demás sesiones del usuario', async () => {
+  const a = cliente(), b = cliente();
+  assert.equal((await a('login', { method: 'POST', body: { login: ADMIN, password: 'Clave-segura-1' } })).status, 200);
+  assert.equal((await b('login', { method: 'POST', body: { login: ADMIN, password: 'Clave-segura-1' } })).status, 200);
+  assert.equal((await a('password', { method: 'POST', body: { actual: 'Clave-segura-1', nueva: 'Clave-segura-2', usuario: 'admin' } })).status, 200);
+  assert.equal((await b('me')).status, 401, 'la otra sesión se cierra');
+  assert.equal((await a('me')).status, 200, 'la actual sigue');
+  assert.equal((await a('password', { method: 'POST', body: { actual: 'Clave-segura-2', nueva: 'Clave-segura-1', usuario: 'admin' } })).status, 200);
+});
+
+test('borrar una request no deja el detalle en el historial', async () => {
+  const a = cliente();
+  await a('login', { method: 'POST', body: { login: ADMIN, password: 'Clave-segura-1' } });
+  const d = await a('demandas', { method: 'POST', body: { titulo: 'Dato sensible de cliente', tipo: 'poc' } });
+  assert.equal(d.status, 201, JSON.stringify(d.data));
+  assert.equal((await a(`demandas/${d.data.id}`, { method: 'DELETE' })).status, 200);
+  const ev = (await a('eventos')).data;
+  // Solo queda el apunte de quién la borró (trazabilidad), no el resto del detalle
+  assert.ok(!JSON.stringify(ev.filter((e) => e.accion !== 'borrada')).includes('Dato sensible de cliente'));
+});
+
+test('límite por IP en el acceso: a partir del 11.º intento en un minuto, 429', async () => {
+  const x = cliente();
+  const estados = [];
+  for (let i = 0; i < 12; i++) estados.push((await x('login', { method: 'POST', body: { login: `nadie${i}@nttdata.com`, password: 'x' } })).status);
+  assert.equal(estados[0], 401);
+  assert.ok(estados.includes(429), estados.join(','));
+  assert.equal((await cliente()('login', { method: 'POST', body: { login: 'nadie@nttdata.com', password: 'x' } })).status, 401, 'otra IP no se ve afectada');
 });

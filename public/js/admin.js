@@ -13,7 +13,7 @@ const PieModal = ({ onCancel }) => html`<div class="row acciones-modal"><span cl
 
 export function Maestros({ tab, me, cat, recargaCat }) {
   return html`<h1>Lists</h1>
-    <div class="seg" role="tablist" style="margin-bottom:12px">${PESTANAS.map(([k, n]) => html`<a role="tab" class="btn" aria-selected=${tab === k} aria-pressed=${tab === k} href=${`#/maestros/${k}`}>${n}</a>`)}</div>
+    <div class="seg" role="tablist" style="margin-bottom:12px">${PESTANAS.map(([k, n]) => html`<a role="tab" class="btn" aria-selected=${tab === k} href=${`#/maestros/${k}`}>${n}</a>`)}</div>
     ${tab === 'clientes' && html`<${Clientes} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
     ${tab === 'agencias' && html`<${Agencias} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
     ${tab === 'contactos' && html`<${Contactos} me=${me} cat=${cat} recargaCat=${recargaCat} />`}
