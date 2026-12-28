@@ -1,8 +1,11 @@
 // API de Nicole: demanda de innovación (PoCs, implementaciones, demos…). Un único router para Cloudflare Pages Functions.
 // Misma base que Charlize (login propio, sesiones, invitaciones, IA con Workers AI o Claude), con datos y base de datos propios.
-import { CLIENTES, AGENCIAS, EQUIPO, SECTORES, PAISES, REGLAS_PRIORIDAD, SKILLS_INICIALES, prioridadSugerida } from './_maestros.js';
+import { CLIENTES, AGENCIAS, AGENCIAS_V15, STLC_RUNNER, DOMINIO_IA, EQUIPO, SECTORES, PAISES, REGLAS_PRIORIDAD, SKILLS_INICIALES, prioridadSugerida } from './_maestros.js';
 import { validaDias, TIPO_PRIVADO, TIPO_GENERICO } from '../../public/js/ausencias.js';
 import { proponeAsignaciones, lineasDePropuesta } from '../../public/js/asignacion.js';
+import { normaliza as normalizaAdopcion, aplicaInforme } from '../../public/js/adopcion-datos.js';
+import { ADOPCION_INICIAL } from './_adopcion_inicial.js';
+import { planifica, resumenPlan } from '../../public/js/jira.js';
 import { textoDocumento, MAX_DOCS } from './_documentos.js';
 
 const APP_VERSION = '1.4.1';
@@ -11,12 +14,14 @@ const APP_VERSION = '1.4.1';
 const ROLES = ['admin', 'principal_director', 'director', 'architect', 'pm', 'builder'];
 // New: la tiene el director, sin asignar · Assigned: asignada, pendiente de estimar · Planned: estimada y con fechas
 // In progress: en marcha · Standby: aparcada, se retomará (no ocupa capacidad) · Done: terminada. Descartar = archivar.
-const ESTADOS = ['new', 'assigned', 'planned', 'progress', 'standby', 'done'];
+const ESTADOS = ['new', 'assigned', 'planned', 'progress', 'standby', 'done', 'rejected'];
 const TIPOS = ['poc', 'implementacion', 'investigacion', 'demo', 'ensenar_agencia', 'mejora', 'soporte', 'formacion', 'asesoria', 'charla', 'boletin'];
 const PRIORIDADES = ['Crítica', 'Alta', 'Media', 'Baja'];
 const CRITICIDADES = ['Alta', 'Media', 'Baja'];
 const TIPOS_DOC = ['Presentación', 'Estimación', 'Diseño técnico', 'Alcance', 'Otro'];
 const AREAS_CONTACTO = ['Manager', 'Sector', 'AS', 'Cliente', 'Otro'];
+// Catalogue of tools built by the team: free-text sheet fields (all optional)
+const CAMPOS_CATALOGO = ['categoria', 'madurez', 'resumen', 'utilidad', 'funcionamiento', 'aplicaciones', 'clientes_ok', 'clientes_ko', 'tecnologias_uso', 'ia_requerida', 'requisitos', 'enlace'];
 const MADUREZ = ['concepto', 'construccion', 'beta', 'productiva'];
 
 // Qué puede hacer cada rol (propuesta v1.0; se cambia aquí).
@@ -85,6 +90,8 @@ CREATE TABLE IF NOT EXISTS demandas (id INTEGER PRIMARY KEY AUTOINCREMENT, titul
   esfuerzo_estimado REAL, fecha_solicitud TEXT, fecha_inicio TEXT, fecha_fin TEXT, notas TEXT, archivada INTEGER NOT NULL DEFAULT 0, creado TEXT NOT NULL DEFAULT (datetime('now')),
   actualizado TEXT NOT NULL DEFAULT (datetime('now')), creado_por TEXT);
 CREATE INDEX IF NOT EXISTS idx_dem_estado ON demandas(estado, archivada);
+CREATE TABLE IF NOT EXISTS catalogo (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL, categoria TEXT, madurez TEXT, resumen TEXT, utilidad TEXT, funcionamiento TEXT, aplicaciones TEXT, clientes_ok TEXT, clientes_ko TEXT, tecnologias_uso TEXT, ia_requerida TEXT, requisitos TEXT, enlace TEXT, creado TEXT NOT NULL DEFAULT (datetime('now')), actualizado TEXT NOT NULL DEFAULT (datetime('now')), creado_por TEXT);
+CREATE TABLE IF NOT EXISTS adopcion (id INTEGER PRIMARY KEY AUTOINCREMENT, cliente TEXT NOT NULL COLLATE NOCASE UNIQUE, datos TEXT NOT NULL DEFAULT '{}', creado TEXT NOT NULL DEFAULT (datetime('now')), actualizado TEXT NOT NULL DEFAULT (datetime('now')), actualizado_por TEXT);
 CREATE TABLE IF NOT EXISTS demanda_agencias (demanda_id INTEGER NOT NULL, agencia_id TEXT NOT NULL, PRIMARY KEY (demanda_id, agencia_id));
 CREATE TABLE IF NOT EXISTS demanda_personas (id INTEGER PRIMARY KEY AUTOINCREMENT, demanda_id INTEGER NOT NULL, persona_id INTEGER NOT NULL, agencia_id TEXT, funcion TEXT,
   jornadas REAL, dedicacion INTEGER, inicio TEXT, fin TEXT, estimado INTEGER NOT NULL DEFAULT 0, creado TEXT NOT NULL DEFAULT (datetime('now')));
@@ -118,6 +125,24 @@ async function ensureSchema(db) {
   }
   if (!(await db.prepare('SELECT 1 FROM agencias LIMIT 1').first())) {
     await db.batch(AGENCIAS.map(([id, n, d, m, r]) => db.prepare('INSERT OR IGNORE INTO agencias (id, nombre, dominio, madurez, resumen) VALUES (?,?,?,?,?)').bind(id, n, d, m, r)));
+  }
+  // v1.5: new STLC Runner and AI groups for databases created before (one domain at a time, never touches existing rows)
+  for (const dom of [STLC_RUNNER, DOMINIO_IA]) {
+    if (!(await db.prepare('SELECT 1 FROM agencias WHERE dominio = ? LIMIT 1').bind(dom).first())) {
+      await db.batch(AGENCIAS_V15.filter((a) => a[2] === dom).map(([id, n, d, mm, r]) => db.prepare('INSERT OR IGNORE INTO agencias (id, nombre, dominio, madurez, resumen) VALUES (?,?,?,?,?)').bind(id, n, d, mm, r)));
+    }
+  }
+  // v1.5: Jira epic key of a request (import from Jira); unique when present
+  const colsD = (await db.prepare('PRAGMA table_info(demandas)').all()).results.map((c) => c.name);
+  if (!colsD.includes('jira_clave')) await db.prepare('ALTER TABLE demandas ADD COLUMN jira_clave TEXT').run();
+  await db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_dem_jira ON demandas(jira_clave) WHERE jira_clave IS NOT NULL').run();
+  // v1.5: adoption data of the clients already measured (scoring dashboard). Loaded once; later edits by the team are never overwritten
+  if (!(await db.prepare("SELECT 1 FROM ajustes WHERE clave = 'adopcion_semilla'").first())) {
+    await db.batch([...ADOPCION_INICIAL.clientes.map((c) => db.prepare("INSERT OR IGNORE INTO adopcion (cliente, datos, actualizado_por) VALUES (?, ?, 'import')").bind(c.cliente, JSON.stringify(normalizaAdopcion({
+      sector: c.sector, fuente: { fichero: c.fichero, modificado: c.modificado },
+      historico: c.historico.map(([mes, identificadas, implantadas, equipo, usuarios]) => ({ mes, identificadas, implantadas, equipo, usuarios })),
+      eficiencia: c.eficiencia.map(([mes, iniciativa, horasSin, horasCon, artefactos, artefactosIA]) => ({ mes, iniciativa, horasSin, horasCon, artefactos, artefactosIA })),
+    })))), db.prepare("INSERT OR IGNORE INTO ajustes (clave, valor) VALUES ('adopcion_semilla', ?)").bind(ADOPCION_INICIAL.datosA)]);
   }
   if (!(await db.prepare('SELECT 1 FROM personas LIMIT 1').first())) {
     // Sin UNIQUE en personas: el WHERE NOT EXISTS evita duplicar el equipo si dos peticiones arrancan a la vez
@@ -558,6 +583,157 @@ async function borraAdjunto(db, env, id, user, rol) {
   return json({ ok: true });
 }
 
+// ---------- Catalogue of tools built by the team (own table, independent from the agencies list) ----------
+const ficha = (b) => {
+  const v = {};
+  for (const c of CAMPOS_CATALOGO) if (c in b) v[c] = typeof b[c] === 'string' && b[c].trim() ? b[c].trim().slice(0, 4000) : null;
+  return v;
+};
+async function rutaCatalogo({ db, m, id, body, user, rol }) {
+  if (m === 'GET') {
+    const cols = `id, nombre, ${CAMPOS_CATALOGO.join(', ')}, creado, actualizado`;
+    return json((await db.prepare(`SELECT ${cols} FROM catalogo ORDER BY nombre COLLATE NOCASE`).all()).results);
+  }
+  if (!puede(rol, 'maestros')) return err('You do not have permission to change the catalogue', 403);
+  const nombre = typeof body.nombre === 'string' ? body.nombre.trim().slice(0, 200) : '';
+  const v = ficha(body);
+  if (v.madurez && !MADUREZ.includes(v.madurez)) return err('Unknown maturity');
+  if (v.enlace && !/^https?:\/\//i.test(v.enlace)) return err('The link must start with http:// or https://');
+  if (m === 'POST') {
+    if (!nombre) return err('The name is required');
+    const cols = ['nombre', ...Object.keys(v), 'creado_por'];
+    const r = await db.prepare(`INSERT INTO catalogo (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) RETURNING id`).bind(nombre, ...Object.values(v), user).first();
+    await log(db, 'catalogo', r.id, 'creada', nombre, user);
+    return json({ id: r.id }, 201);
+  }
+  if (!Number.isInteger(Number(id))) return err('Route not found', 404);
+  if (m === 'PUT') {
+    if ('nombre' in body && !nombre) return err('The name is required');
+    const cols = [...('nombre' in body ? ['nombre'] : []), ...Object.keys(v)];
+    if (cols.length) {
+      const vals = cols.map((c) => (c === 'nombre' ? nombre : v[c]));
+      const r = await db.prepare(`UPDATE catalogo SET ${cols.map((c) => `${c} = ?`).join(', ')}, actualizado = datetime('now') WHERE id = ?`).bind(...vals, Number(id)).run();
+      if (!r.meta?.changes) return err('Tool not found', 404);
+      await log(db, 'catalogo', id, 'editada', cols.join(', '), user);
+    }
+    return json({ ok: true });
+  }
+  if (m === 'DELETE') {
+    await db.prepare('DELETE FROM catalogo WHERE id = ?').bind(Number(id)).run();
+    await log(db, 'catalogo', id, 'borrada', '', user);
+    return json({ ok: true });
+  }
+}
+
+// ---------- Import of Jira epics as requests: POST {filas, tipo, aplicar}. Without «aplicar» it only returns the plan (preview) ----------
+const CLAVE_JIRA = /^[A-Z][A-Z0-9_]*-\d+$/;
+function filasJira(lista) {
+  return (Array.isArray(lista) ? lista : []).slice(0, 500).map((f) => ({
+    clave: String(f?.clave ?? '').trim().toUpperCase(), resumen: txt(f?.resumen, 300) || '', asignado: txt(f?.asignado, 80) || '', prioridad: txt(f?.prioridad, 40) || '',
+    resolucion: txt(f?.resolucion, 80) || '', creada: fechaOk(f?.creada) ? (f?.creada || '') : '', horas: Number(f?.horas) || 0, estado: txt(f?.estado, 80) || '',
+  })).filter((f) => CLAVE_JIRA.test(f.clave));
+}
+async function rutaJira({ db, m, body, user, rol }) {
+  if (m !== 'POST') return;
+  if (!puede(rol, 'editar')) return err('Only the admin, directors, architects and PMs can import from Jira', 403);
+  const filas = filasJira(body.filas);
+  if (!filas.length) return err('There are no epics to import');
+  const tipo = TIPOS.includes(body.tipo) ? body.tipo : 'implementacion';
+  const existentes = (await db.prepare('SELECT id, titulo, estado, jira_clave FROM demandas').all()).results;
+  const plan = planifica(filas, existentes);
+  if (!body.aplicar) return json({ plan, resumen: resumenPlan(plan) });
+  const hoy = new Date().toISOString().slice(0, 10);
+  const evento = (clave, id, accion, detalle) => (id != null
+    ? db.prepare('INSERT INTO eventos (entidad, entidad_id, accion, detalle, usuario) VALUES (?,?,?,?,?)').bind('demanda', String(id), accion, detalle, user)
+    : db.prepare('INSERT INTO eventos (entidad, entidad_id, accion, detalle, usuario) SELECT ?, CAST(id AS TEXT), ?, ?, ? FROM demandas WHERE jira_clave = ?').bind('demanda', accion, detalle, user, clave));
+  const sentencias = [];
+  for (const p of plan) {
+    const f = filas.find((x) => x.clave === p.clave);
+    if (p.accion === 'crear') {
+      const notas = `Imported from Jira ${f.clave}.${f.asignado ? ` Assignee: ${f.asignado}.` : ''}${f.horas ? ` Hours logged: ${f.horas}.` : ''}`;
+      sentencias.push(db.prepare('INSERT INTO demandas (titulo, tipo, estado, prioridad, fecha_solicitud, notas, jira_clave, creado_por) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(f.resumen, tipo, ESTADOS.includes(p.estadoNuevo) ? p.estadoNuevo : 'new', PRIORIDADES.includes(p.prioridad) ? p.prioridad : 'Media', f.creada || hoy, notas, f.clave, user),
+      evento(f.clave, null, 'creada', `“${f.resumen}” · from Jira ${f.clave}`));
+    } else if (p.accion === 'actualizar') {
+      sentencias.push(db.prepare("UPDATE demandas SET estado = ?, jira_clave = COALESCE(jira_clave, ?), actualizado = datetime('now') WHERE id = ?").bind(p.estadoNuevo, f.clave, p.id),
+        evento(f.clave, p.id, 'estado', `estado: ${p.estadoActual} → ${p.estadoNuevo} (Jira ${f.clave}: ${f.estado})`),
+        db.prepare(`INSERT INTO avisos (email, demanda_id, texto) SELECT DISTINCT lower(p.email), dp.demanda_id, ? FROM demanda_personas dp JOIN personas p ON p.id = dp.persona_id
+          WHERE dp.demanda_id = ? AND p.email IS NOT NULL AND p.email <> '' AND lower(p.email) <> ?`).bind(`“${p.titulo}” moved to ${p.estadoNuevo} (Jira)`, p.id, String(user).toLowerCase()));
+    } else if (p.accion === 'vincular') {
+      sentencias.push(db.prepare('UPDATE demandas SET jira_clave = ? WHERE id = ? AND jira_clave IS NULL').bind(f.clave, p.id), evento(f.clave, p.id, 'editada', `Jira key ${f.clave} linked`));
+    }
+  }
+  try {
+    for (let i = 0; i < sentencias.length; i += 40) await db.batch(sentencias.slice(i, i + 40));
+  } catch (e) {
+    if (/UNIQUE/.test(e.message)) return err('Someone imported the same epics at the same time. Review the requests and try again', 409);
+    throw e;
+  }
+  return json({ plan, resumen: resumenPlan(plan), aplicado: true });
+}
+
+// ---------- Adoption: one tab per client (slides built from this data). Any employee can fill it in; deleting needs the lists permission ----------
+const filaAdopcion = (r) => {
+  let datos = {};
+  try { datos = JSON.parse(r.datos); } catch { /* datos corruptos: se muestran los valores por defecto */ }
+  return { id: r.id, cliente: r.cliente, datos: normalizaAdopcion(datos), actualizado: r.actualizado, actualizado_por: r.actualizado_por };
+};
+// Monthly report: merged into the stored data on the server, so two people reporting different months or projects do not overwrite each other
+async function informeMensual(db, id, informe, user) {
+  for (let intento = 0; intento < 3; intento++) {
+    const fila = await db.prepare('SELECT datos, actualizado FROM adopcion WHERE id = ?').bind(Number(id)).first();
+    if (!fila) return err('Client not found', 404);
+    let actual = {};
+    try { actual = JSON.parse(fila.datos); } catch { /* datos corruptos: se parte de cero */ }
+    const r = aplicaInforme(actual, informe);
+    if (r.error) return err(r.error);
+    const guardado = await db.prepare("UPDATE adopcion SET datos = ?, actualizado = datetime('now'), actualizado_por = ? WHERE id = ? AND actualizado = ?")
+      .bind(JSON.stringify(r.datos), user, Number(id), fila.actualizado).run();
+    if (guardado.meta?.changes) {
+      await log(db, 'adopcion', id, 'informe mensual', `${informe?.mes || ''}${informe?.proyecto ? ` · ${String(informe.proyecto).slice(0, 80)}` : ''}`, user);
+      return json({ ok: true });
+    }
+  }
+  return err('Someone else saved this client at the same time. Try again', 409);
+}
+async function rutaAdopcion({ db, m, id, sub, body, user, rol }) {
+  if (m === 'POST' && sub === 'informe') return Number.isInteger(Number(id)) ? informeMensual(db, id, body.informe, user) : err('Route not found', 404);
+  if (m === 'GET') return json((await db.prepare('SELECT id, cliente, datos, actualizado, actualizado_por FROM adopcion ORDER BY cliente COLLATE NOCASE').all()).results.map(filaAdopcion));
+  const cliente = typeof body.cliente === 'string' ? body.cliente.trim().slice(0, 120) : '';
+  const datos = 'datos' in body ? JSON.stringify(normalizaAdopcion(body.datos)) : null;
+  if (m === 'POST') {
+    if (!cliente) return err('The client name is required');
+    try {
+      const r = await db.prepare('INSERT INTO adopcion (cliente, datos, actualizado_por) VALUES (?, ?, ?) RETURNING id').bind(cliente, datos ?? JSON.stringify(normalizaAdopcion({})), user).first();
+      await log(db, 'adopcion', r.id, 'creada', cliente, user);
+      return json({ id: r.id }, 201);
+    } catch (e) {
+      if (/UNIQUE/.test(e.message)) return err('That client already has a tab', 409);
+      throw e;
+    }
+  }
+  if (!Number.isInteger(Number(id))) return err('Route not found', 404);
+  if (m === 'PUT') {
+    if ('cliente' in body && !cliente) return err('The client name is required');
+    try {
+      const r = await db.prepare(`UPDATE adopcion SET ${cliente ? 'cliente = ?, ' : ''}${datos != null ? 'datos = ?, ' : ''}actualizado = datetime('now'), actualizado_por = ? WHERE id = ?`)
+        .bind(...(cliente ? [cliente] : []), ...(datos != null ? [datos] : []), user, Number(id)).run();
+      if (!r.meta?.changes) return err('Client not found', 404);
+    } catch (e) {
+      if (/UNIQUE/.test(e.message)) return err('That client already has a tab', 409);
+      throw e;
+    }
+    await log(db, 'adopcion', id, 'editada', cliente ? `${cliente}` : 'data', user);
+    return json({ ok: true });
+  }
+  if (m === 'DELETE') {
+    if (!puede(rol, 'maestros')) return err('You do not have permission to delete a client tab', 403);
+    await db.prepare('DELETE FROM adopcion WHERE id = ?').bind(Number(id)).run();
+    await log(db, 'adopcion', id, 'borrada', '', user);
+    return json({ ok: true });
+  }
+}
+
 // ---------- Maestros: clientes, proyectos, agencias, personas, contactos ----------
 const MAESTROS = {
   clientes: { campos: ['nombre', 'codigo', 'sector', 'client_family', 'pais', 'activo'], req: 'nombre', permiso: 'maestros' },
@@ -962,7 +1138,7 @@ async function gestionUsuarios(db, m, id, sub, body, actor) {
 
 async function backup(db) {
   const out = { app: 'nicole', version: APP_VERSION, fecha: new Date().toISOString() };
-  for (const t of ['demandas', 'demanda_agencias', 'demanda_personas', 'demanda_contactos', 'demanda_skills', 'clientes', 'proyectos', 'agencias', 'personas', 'contactos', 'skills', 'persona_skills', 'ausencias', 'eventos', 'avisos']) {
+  for (const t of ['demandas', 'demanda_agencias', 'demanda_personas', 'demanda_contactos', 'demanda_skills', 'clientes', 'proyectos', 'agencias', 'personas', 'contactos', 'skills', 'persona_skills', 'ausencias', 'eventos', 'avisos', 'catalogo', 'adopcion']) {
     out[t] = (await db.prepare(`SELECT * FROM ${t}`).all()).results;
   }
   out.adjuntos = (await db.prepare('SELECT id, demanda_id, nombre, tipo_doc, mime, tamano, clave_r2, subido_por, fecha FROM adjuntos').all()).results;
@@ -1257,6 +1433,9 @@ const RUTAS = {
   token: rutaToken,
   adjuntos: rutaAdjuntos,
   ia: ({ db, env, m, id, body, user }) => rutaIA(db, env, m, id, body, user),
+  catalogo: rutaCatalogo,
+  adopcion: rutaAdopcion,
+  jira: rutaJira,
   eventos: rutaEventos,
   ajustes: rutaAjustes,
   usuarios: ({ db, m, id, sub, body, user, isAdmin }) => (isAdmin ? gestionUsuarios(db, m, id, sub, body, user) : err('Only the admin can manage users', 403)),

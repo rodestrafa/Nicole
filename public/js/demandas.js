@@ -6,6 +6,7 @@ import {
   BadgePrio, BadgeTipo, ICONOS, rolNombre, sugierePrioridad,
 } from './util.js';
 import { NuevaDemanda, VariasDemandas } from './alta.js';
+import { ImportarJira } from './jira-import.js';
 import { sinT, pasa, isoD, aFecha, fechasLinea, resumenInicio, kpisInicio, lunesDe, semanasDesde, numeroSemana, cargaSemanal, cargaEquipoSemana } from './calculos.js';
 import { tipoAusencia } from './ausencias.js';
 import { useAusencias, AutoAsignar } from './equipo.js';
@@ -132,9 +133,12 @@ function useDemandas(archivadas = false) {
 // Cabecera de las páginas de requests: «+ New request» y «Several from a text» (abre su propia ventana y recarga al terminar)
 function Cabecera({ titulo, children, onNueva, me, cat, recargaCat, onRecarga }) {
   const [varias, setVarias] = useState(false);
+  const [jira, setJira] = useState(false);
   return html`<div class="row" style="margin-bottom:12px"><h1 style="margin:0">${titulo}</h1><span class="spacer"></span>${children}
+    ${me.permisos.editar && html`<button onClick=${() => setJira(true)} title="Create or update requests from a Jira export of epics (CSV)">⇪ Import from Jira</button>`}
     <button onClick=${() => setVarias(true)} title="Paste an email or notes with several requests and create them all at once">✦ Several from a text</button>
     <button class="primary" onClick=${onNueva}>+ New request</button></div>
+    ${jira && html`<${ImportarJira} onClose=${() => setJira(false)} onHecho=${() => { setJira(false); onRecarga?.(); }} />`}
     ${varias && html`<${VariasDemandas} me=${me} cat=${cat} recargaCat=${recargaCat} onClose=${() => setVarias(false)} onHechas=${() => { setVarias(false); onRecarga?.(); }} />`}`;
 }
 
@@ -706,7 +710,7 @@ function CabeceraFicha({ id, data, v, set, me, st, busy, guardar, reload }) {
       ${me.admin && html`<button class="danger" onClick=${borrar}>Delete</button>`}
       <button class="primary" disabled=${!st.cambiado || busy || !st.editable || st.bloqueado} onClick=${guardar}>${textoGuardar}</button>
     </div>
-    <p class="small muted">#${data.id} · created ${fecha(data.creado)} by ${data.creado_por_usuario || '—'} · updated ${fecha(data.actualizado)}${notas}</p>`;
+    <p class="small muted">#${data.id} · created ${fecha(data.creado)} by ${data.creado_por_usuario || '—'} · updated ${fecha(data.actualizado)}${data.jira_clave ? ` · Jira ${data.jira_clave}` : ''}${notas}</p>`;
 }
 
 // Prioridad: la eligen los directores; las reglas por cliente sugieren una

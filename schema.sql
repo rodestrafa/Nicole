@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS proyectos (
 CREATE TABLE IF NOT EXISTS agencias (
   id TEXT PRIMARY KEY,                            -- slug, p. ej. master-test-plan
   nombre TEXT NOT NULL,
-  dominio TEXT,                                   -- Test Management | Engineering | Enablement | Optimization
+  dominio TEXT,                                   -- Test Management | Engineering | Enablement | Optimization | STLC Runner End to End testing | IA
   madurez TEXT,                                   -- concepto | construccion | beta | productiva
   resumen TEXT,
   activo INTEGER NOT NULL DEFAULT 1,
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS demandas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   titulo TEXT NOT NULL,
   tipo TEXT NOT NULL DEFAULT 'poc',               -- poc | implementacion | investigacion | demo | ensenar_agencia | mejora | soporte | formacion | asesoria | charla | boletin
-  estado TEXT NOT NULL DEFAULT 'new',             -- new | assigned (pendiente de estimar) | planned | progress | done
+  estado TEXT NOT NULL DEFAULT 'new',             -- new | assigned (pendiente de estimar) | planned | progress | standby | done | rejected
   prioridad TEXT DEFAULT 'Media',                 -- Crítica | Alta | Media | Baja
   criticidad TEXT,                                -- Alta | Media | Baja
   cliente_id INTEGER REFERENCES clientes(id),
@@ -116,9 +116,11 @@ CREATE TABLE IF NOT EXISTS demandas (
   archivada INTEGER NOT NULL DEFAULT 0,
   creado TEXT NOT NULL DEFAULT (datetime('now')),
   actualizado TEXT NOT NULL DEFAULT (datetime('now')),
-  creado_por TEXT
+  creado_por TEXT,
+  jira_clave TEXT                                 -- clave de la épica de Jira (QSAGI1-123) cuando la request viene de Jira
 );
 CREATE INDEX IF NOT EXISTS idx_dem_estado ON demandas(estado, archivada);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dem_jira ON demandas(jira_clave) WHERE jira_clave IS NOT NULL;
 CREATE TABLE IF NOT EXISTS demanda_agencias (
   demanda_id INTEGER NOT NULL,
   agencia_id TEXT NOT NULL,
@@ -222,4 +224,30 @@ CREATE TABLE IF NOT EXISTS ausencias (
   datos TEXT NOT NULL DEFAULT '{}',
   actualizado TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (persona_id, anio)
+);
+
+-- ---------- Catálogo de herramientas creadas por el equipo (v1.5) ----------
+-- Independiente de la lista de agencias: se da de alta y se edita desde la propia pestaña Catalogue
+CREATE TABLE IF NOT EXISTS catalogo (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nombre TEXT NOT NULL,
+  categoria TEXT,                                 -- p. ej. QA, Automation
+  madurez TEXT,                                   -- concepto | construccion | beta | productiva
+  resumen TEXT,
+  utilidad TEXT, funcionamiento TEXT, aplicaciones TEXT, clientes_ok TEXT, clientes_ko TEXT,
+  tecnologias_uso TEXT, ia_requerida TEXT, requisitos TEXT, enlace TEXT,
+  creado TEXT NOT NULL DEFAULT (datetime('now')),
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  creado_por TEXT
+);
+
+-- ---------- Adopción de IA por cliente (v1.5) ----------
+-- Una fila por cliente (una pestaña en Adoption). datos = JSON validado por public/js/adopcion-datos.js; de él salen las dos slides SVG
+CREATE TABLE IF NOT EXISTS adopcion (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cliente TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  datos TEXT NOT NULL DEFAULT '{}',
+  creado TEXT NOT NULL DEFAULT (datetime('now')),
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  actualizado_por TEXT
 );

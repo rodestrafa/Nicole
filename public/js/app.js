@@ -4,6 +4,10 @@ import { api, toast, ICONOS, ROLES, rolNombre } from './util.js';
 import { Inicio, Lista, Kanban, Gantt, Capacidad, Demanda } from './demandas.js';
 import { Maestros, Usuarios, Ajustes, Historial, Ayuda } from './admin.js';
 import { CalendarioEquipo, SkillsEquipo, Perfil } from './equipo.js';
+import { Catalogo } from './catalogo.js';
+import { Adopcion } from './adopcion.js';
+import { PaginaInforme } from './adopcion-informe.js';
+import { HorasInternacionales } from './horas.js';
 import { borraBorradores } from './borrador.js';
 
 // #/vista/a?vista=x → ['vista', 'a']
@@ -109,7 +113,7 @@ function CambiarPassword({ me, onOk, forzado, version }) {
   </form></main>`;
 }
 
-const TITULOS = { inicio: 'Home', demandas: 'Requests', kanban: 'Kanban', gantt: 'Gantt', capacidad: 'Capacity', demanda: 'Request', calendario: 'Team calendar', skills: 'Skills',
+const TITULOS = { inicio: 'Home', demandas: 'Requests', kanban: 'Kanban', gantt: 'Gantt', capacidad: 'Capacity', demanda: 'Request', calendario: 'Team calendar', skills: 'Skills', horas: 'Time zones', catalogo: 'Catalogue', adopcion: 'Adoption', informe: 'Monthly report',
   perfil: 'My profile', maestros: 'Lists', usuarios: 'Users', ajustes: 'Settings', historial: 'History', ayuda: 'Help', cuenta: 'My account' };
 
 // ---------- Estado de la app ----------
@@ -214,8 +218,10 @@ function gruposMenu(admin) {
     ['', [['inicio', 'Home', 'What needs you today: lines to estimate, requests to assign, what ends soon']]],
     ['Requests', [['demandas', 'Requests', 'All requests as a list, with filters and cost'], ['kanban', 'Kanban', 'Requests by status. Drag a card to move it'],
       ['gantt', 'Gantt', 'Who is doing what and when, by person or by request'], ['capacidad', 'Capacity', 'Weekly load of each person against their capacity, up to 8 weeks']]],
+    ['Catalogue', [['catalogo', 'Catalogue', 'Agencies and tools we have built: what they do, where they worked and where not']]],
+    ['Adoption', [['adopcion', 'Adoption', 'Follow-up of the adoption of AI agencies by client, with filters by country, client and project'], ['informe', 'Monthly report', 'Form to fill in each month the adoption and efficiency of a client']]],
     ['Team', [['calendario', 'Calendar', 'Vacation and other absences of the whole team'], ['skills', 'Skills', 'Who has which skills'],
-      ['perfil', 'My profile', 'Your absences and your skills']]],
+      ['perfil', 'My profile', 'Your absences and your skills'], ['horas', 'Time zones', 'Current time in Latin America, Spain and Portugal, with a simulator']]],
     ['Data', [['maestros', 'Lists', 'Clients and projects, agencies, managers and contacts, team'], ['historial', 'History', 'Who changed what, and when']]],
     ...(admin ? [['Admin', [['usuarios', 'Users', 'Access and roles'], ['ajustes', 'Settings', 'Rates, priority rules, AI and the API for Claude']]]] : []),
     ['', [['ayuda', 'Help', 'How Nicole works and who can do what']]],
@@ -265,6 +271,10 @@ const PAGINAS = {
   demanda: ({ c, a }) => html`<${Demanda} id=${Number(a)} key=${a} ...${c} />`,
   calendario: ({ c }) => html`<${CalendarioEquipo} me=${c.me} cat=${c.cat} />`,
   skills: ({ c }) => html`<${SkillsEquipo} ...${c} />`,
+  catalogo: ({ c, a }) => html`<${Catalogo} id=${a} ...${c} />`,
+  informe: ({ c }) => html`<${PaginaInforme} cat=${c.cat} />`,
+  adopcion: ({ c, a }) => html`<${Adopcion} id=${a} ...${c} />`,
+  horas: () => html`<${HorasInternacionales} />`,
   perfil: ({ c, a }) => html`<${Perfil} id=${a} key=${a || 'mio'} ...${c} />`,
   maestros: ({ c, a }) => html`<${Maestros} tab=${a || 'clientes'} ...${c} />`,
   historial: () => html`<${Historial} />`,
