@@ -39,6 +39,23 @@ export const REGLAS_PRIORIDAD = [
 // La regla se calcula igual en el navegador y en la API: una sola implementación en public/js/prioridad.js
 export { prioridadSugerida } from '../../public/js/prioridad.js';
 
+// New selector groups (v1.5): STLC Runner End to End testing (Api, Web, Mobile, Other) and AI (Claude, Copilot, GPT, Axet...).
+// Inserted once per domain into databases created before this version (see ensureSchema).
+export const STLC_RUNNER = 'STLC Runner End to End testing';
+export const DOMINIO_IA = 'IA';
+export const AGENCIAS_V15 = [
+  ['stlc-runner-api', 'Api', STLC_RUNNER, 'construccion', 'STLC Runner end-to-end testing for APIs.'],
+  ['stlc-runner-web', 'Web', STLC_RUNNER, 'construccion', 'STLC Runner end-to-end testing for web applications.'],
+  ['stlc-runner-mobile', 'Mobile', STLC_RUNNER, 'construccion', 'STLC Runner end-to-end testing for mobile applications.'],
+  ['stlc-runner-otros', 'Other', STLC_RUNNER, 'concepto', 'STLC Runner end-to-end testing for other kinds of systems.'],
+  ['ia-claude', 'Claude', DOMINIO_IA, 'productiva', 'Anthropic Claude.'],
+  ['ia-copilot', 'Copilot', DOMINIO_IA, 'productiva', 'Microsoft Copilot.'],
+  ['ia-gpt', 'GPT', DOMINIO_IA, 'productiva', 'OpenAI GPT.'],
+  ['ia-axet', 'Axet', DOMINIO_IA, 'productiva', 'Axet.'],
+  ['ia-gemini', 'Gemini', DOMINIO_IA, 'productiva', 'Google Gemini.'],
+  ['ia-otras', 'Other AI', DOMINIO_IA, 'concepto', 'Any other AI tool.'],
+];
+
 // Initial skills catalogue (loaded once into an empty database). Everyone can add more from their profile; the admin can deactivate them.
 export const SKILLS_INICIALES = [
   'Playwright', 'Selenium', 'Tosca', 'API testing', 'Performance testing', 'Test automation', 'Test management', 'GenAI', 'Prompt engineering', 'AI agents',

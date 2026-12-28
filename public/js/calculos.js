@@ -4,7 +4,7 @@
 export const sinT = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // Requests que ocupan al equipo: ni terminadas ni aparcadas (Standby no consume capacidad hasta que se retome)
-export const ocupa = (d) => d.estado !== 'done' && d.estado !== 'standby';
+export const ocupa = (d) => d.estado !== 'done' && d.estado !== 'standby' && d.estado !== 'rejected';
 
 // ---------- Filtros de requests ----------
 // Filtros que comparan un valor de la request con el elegido
